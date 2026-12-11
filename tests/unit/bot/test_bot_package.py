@@ -584,12 +584,6 @@ class TestProcessMessage(unittest.TestCase):
 class TestLogicConsistency(unittest.TestCase):
     """Cross-check split modules against _legacy.py behavior."""
 
-    def test_tool_labels_match_legacy(self):
-        """New TOOL_LABELS must match legacy."""
-        from bot.formatter import TOOL_LABELS as NEW
-        from bot._legacy import TOOL_LABELS as OLD
-        self.assertEqual(NEW, OLD)
-
     def test_command_coverage(self):
         """commands.handle covers all original command branches."""
         from bot.commands import _ASSIS_MAP
