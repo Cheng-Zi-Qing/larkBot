@@ -1,4 +1,5 @@
 """bot/formatter.py — 纯函数模块，格式化进度通知和工具输出摘要。"""
+
 from __future__ import annotations
 
 import json as _json
@@ -10,6 +11,7 @@ from tools import get_tool_labels
 # Backward-compatible module-level access (for `from bot import TOOL_LABELS`)
 class _LazyLabels(dict):
     """Dict that populates on first access from TOOL_REGISTRY."""
+
     _loaded = False
 
     def _ensure(self):
@@ -54,9 +56,13 @@ TOOL_LABELS: dict[str, str] = _LazyLabels()
 
 
 def format_progress(
-    tool_names: list[str], tool_inputs: list[dict],
-    tool_outputs: list[str], tool_successes: list[bool],
-    step: int, total: int, plan_steps: list[str] | None,
+    tool_names: list[str],
+    tool_inputs: list[dict],
+    tool_outputs: list[str],
+    tool_successes: list[bool],
+    step: int,
+    total: int,
+    plan_steps: list[str] | None,
 ) -> str:
     """格式化进度通知文本。原 _make_progress_cb 内部逻辑提取为纯函数。"""
     lines: list[str] = []
@@ -128,7 +134,7 @@ def extract_detail(inp: dict) -> str:
 
 def extract_link(text: str) -> str:
     """从工具输出中提取飞书/lark链接"""
-    match = re.search(r'https?://[^\s]*(?:feishu\.cn|larksuite\.com)[^\s\)\"]*', text)
+    match = re.search(r"https?://[^\s]*(?:feishu\.cn|larksuite\.com)[^\s\)\"]*", text)
     return match.group(0) if match else ""
 
 
@@ -146,17 +152,36 @@ def summarize_output(tool_name: str, output: str, success: bool) -> str:
     link = extract_link(text)
 
     # 搜索类：提取结果数量和标题
-    _SEARCH_TOOLS = ("search_docs", "search_messages", "search_chats", "search_tasks",
-                     "search_user", "search_meetings", "web_search", "find_sheet")
+    _SEARCH_TOOLS = (
+        "search_docs",
+        "search_messages",
+        "search_chats",
+        "search_tasks",
+        "search_user",
+        "search_meetings",
+        "web_search",
+        "find_sheet",
+    )
     if tool_name in _SEARCH_TOOLS:
         summary = _extract_search_summary(text)
         return summary
 
     # 创建类：提取标题 + 链接
-    _CREATE_TOOLS = ("create_doc", "create_markdown", "create_sheet", "create_slides",
-                     "create_event", "create_task", "base_create", "table_create",
-                     "send_mail", "send_message", "wiki_create_node",
-                     "drive_create_folder", "drive_upload")
+    _CREATE_TOOLS = (
+        "create_doc",
+        "create_markdown",
+        "create_sheet",
+        "create_slides",
+        "create_event",
+        "create_task",
+        "base_create",
+        "table_create",
+        "send_mail",
+        "send_message",
+        "wiki_create_node",
+        "drive_create_folder",
+        "drive_upload",
+    )
     if tool_name in _CREATE_TOOLS:
         summary = text[:50] if len(text) > 50 else text
         if link:
@@ -164,10 +189,22 @@ def summarize_output(tool_name: str, output: str, success: bool) -> str:
         return summary
 
     # 编辑/写入类：简短确认 + 链接
-    _WRITE_TOOLS = ("edit_doc", "overwrite_markdown", "patch_markdown", "append_sheet",
-                    "write_table", "record_batch_create", "record_batch_update",
-                    "record_upsert", "field_create", "update_event", "update_task",
-                    "complete_task", "drive_move", "wiki_move")
+    _WRITE_TOOLS = (
+        "edit_doc",
+        "overwrite_markdown",
+        "patch_markdown",
+        "append_sheet",
+        "write_table",
+        "record_batch_create",
+        "record_batch_update",
+        "record_upsert",
+        "field_create",
+        "update_event",
+        "update_task",
+        "complete_task",
+        "drive_move",
+        "wiki_move",
+    )
     if tool_name in _WRITE_TOOLS:
         summary = text[:50] if len(text) > 50 else text
         if link:
@@ -175,11 +212,28 @@ def summarize_output(tool_name: str, output: str, success: bool) -> str:
         return summary
 
     # 读取类：提取有意义的摘要而非原始JSON
-    _READ_TOOLS = ("read_doc", "read_sheet", "read_table", "read_markdown", "read_mail",
-                   "get_agenda", "get_my_tasks", "get_chat_history", "record_list",
-                   "record_get", "table_list", "field_list", "view_list",
-                   "base_get", "drive_inspect", "wiki_get_node", "wiki_list_nodes",
-                   "wiki_list_spaces", "list_mail", "check_freebusy")
+    _READ_TOOLS = (
+        "read_doc",
+        "read_sheet",
+        "read_table",
+        "read_markdown",
+        "read_mail",
+        "get_agenda",
+        "get_my_tasks",
+        "get_chat_history",
+        "record_list",
+        "record_get",
+        "table_list",
+        "field_list",
+        "view_list",
+        "base_get",
+        "drive_inspect",
+        "wiki_get_node",
+        "wiki_list_nodes",
+        "wiki_list_spaces",
+        "list_mail",
+        "check_freebusy",
+    )
     if tool_name in _READ_TOOLS:
         return _extract_read_summary(text)
 
@@ -194,7 +248,7 @@ def _extract_search_summary(text: str) -> str:
     """从搜索结果中提取数量和标题列表"""
     lines = text.split("\n")
     # 尝试提取数量
-    count_match = re.search(r'(\d+)\s*(?:条|个|篇|项|results?)', text[:200])
+    count_match = re.search(r"(\d+)\s*(?:条|个|篇|项|results?)", text[:200])
     count = count_match.group(0) if count_match else ""
     # 提取标题行（常见格式: 1. xxx 或 - xxx 或 title: xxx）
     titles = []
@@ -203,7 +257,7 @@ def _extract_search_summary(text: str) -> str:
         if not line:
             continue
         # 编号标题
-        m = re.match(r'^\d+[\.\)]\s*(.+)', line)
+        m = re.match(r"^\d+[\.\)]\s*(.+)", line)
         if m:
             titles.append(m.group(1)[:30])
         elif line.startswith("- "):
@@ -230,7 +284,9 @@ def _extract_read_summary(text: str) -> str:
                 # 常见结构: {"ok": true, "data": {...}} 或 {"ok": true, "identity": ..., "data": ...}
                 inner = data.get("data", data)
                 if isinstance(inner, dict):
-                    title = inner.get("title", "") or inner.get("name", "") or inner.get("subject", "")
+                    title = (
+                        inner.get("title", "") or inner.get("name", "") or inner.get("subject", "")
+                    )
                     if title:
                         return f"已读取: {title[:40]}"
                     # 飞书文档结构：data.document.title
@@ -238,7 +294,11 @@ def _extract_read_summary(text: str) -> str:
                     if isinstance(doc, dict) and doc.get("title"):
                         return f"已读取: {doc['title'][:40]}"
                 # 列表结构
-                items = inner if isinstance(inner, list) else (inner.get("items", []) if isinstance(inner, dict) else [])
+                items = (
+                    inner
+                    if isinstance(inner, list)
+                    else (inner.get("items", []) if isinstance(inner, dict) else [])
+                )
                 if isinstance(items, list) and items:
                     return f"已读取 {len(items)} 条记录"
             elif isinstance(data, list):

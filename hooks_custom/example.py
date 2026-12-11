@@ -4,7 +4,7 @@
 # 使用 hooks.hook 装饰器注册到任意 hook 点。
 # 建议函数名以 custom_ 开头，方便 reload 时清理。
 
-from hooks import hook, HookContext, HookResult
+from hooks import HookContext, HookResult, hook
 
 
 @hook("after_tool", priority=50)

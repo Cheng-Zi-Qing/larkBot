@@ -1,4 +1,5 @@
 """bot/consumer.py — lark-cli event consumer 进程管理。"""
+
 from __future__ import annotations
 
 import os
@@ -12,9 +13,14 @@ def start_event_consumer() -> subprocess.Popen:
     """启动 lark-cli event consume。"""
     proc = subprocess.Popen(
         [
-            "lark-cli", "event", "consume", "im.message.receive_v1",
-            "--as", "bot",
-            "--jq", 'select(.chat_type=="p2p" and .message_type=="text")',
+            "lark-cli",
+            "event",
+            "consume",
+            "im.message.receive_v1",
+            "--as",
+            "bot",
+            "--jq",
+            'select(.chat_type=="p2p" and .message_type=="text")',
         ],
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -55,6 +61,7 @@ def shutdown_consumer(proc: subprocess.Popen) -> None:
     """优雅关闭 consumer 进程及其子进程。"""
     import os
     import signal
+
     try:
         # Kill entire process group if possible
         os.killpg(os.getpgid(proc.pid), signal.SIGTERM)

@@ -37,12 +37,14 @@ def execute_round(
     for tc in tool_calls:
         # submit_plan in TOOL_EXEC round means plan already confirmed — no-op
         if tc.name == "submit_plan":
-            result.tool_use_results.append({
-                "type": "tool_result",
-                "tool_use_id": tc.id,
-                "content": "计划已确认，请直接执行。",
-                "is_error": False,
-            })
+            result.tool_use_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tc.id,
+                    "content": "计划已确认，请直接执行。",
+                    "is_error": False,
+                }
+            )
             continue
 
         # Normal execution
@@ -61,28 +63,31 @@ def execute_round(
         if not tool_result.success:
             fail_counts[tc.name] = fail_counts.get(tc.name, 0) + 1
             if fail_counts[tc.name] >= 2:
-                output += _build_recovery_prompt(
-                    tc.name, step_counter, total_steps, plan_steps
-                )
+                output += _build_recovery_prompt(tc.name, step_counter, total_steps, plan_steps)
         else:
             fail_counts[tc.name] = 0
 
-        result.tool_use_results.append({
-            "type": "tool_result",
-            "tool_use_id": tc.id,
-            "content": output,
-            "is_error": not tool_result.success,
-        })
+        result.tool_use_results.append(
+            {
+                "type": "tool_result",
+                "tool_use_id": tc.id,
+                "content": output,
+                "is_error": not tool_result.success,
+            }
+        )
 
     return result
 
 
 def _build_recovery_prompt(
-    failed_tool: str, step_counter: int, total_steps: int, plan_steps: list[str],
+    failed_tool: str,
+    step_counter: int,
+    total_steps: int,
+    plan_steps: list[str],
 ) -> str:
     """Build a recovery-replan prompt when a tool fails repeatedly."""
-    completed = [f"  ✅ {i+1}. {s}" for i, s in enumerate(plan_steps) if i < step_counter]
-    remaining = [f"  ⬚ {i+1}. {s}" for i, s in enumerate(plan_steps) if i >= step_counter]
+    completed = [f"  ✅ {i + 1}. {s}" for i, s in enumerate(plan_steps) if i < step_counter]
+    remaining = [f"  ⬚ {i + 1}. {s}" for i, s in enumerate(plan_steps) if i >= step_counter]
     progress_text = "\n".join(completed + remaining) if plan_steps else "（无预设计划）"
 
     return (

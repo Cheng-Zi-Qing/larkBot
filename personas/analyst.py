@@ -1,4 +1,5 @@
 """市场分析师 persona definition."""
+
 from __future__ import annotations
 
 from personas.base import PersonaDef
@@ -55,9 +56,21 @@ PERSONA = PersonaDef(
         "产业链上下游映射",
     ],
     routing_signals=[
-        "市场规模", "tam", "sam", "som", "市场分析", "行业分析",
-        "融资", "投资", "行业趋势", "pestle", "市场扫描",
-        "可行性评估", "行业快扫", "market size", "market scan",
+        "市场规模",
+        "tam",
+        "sam",
+        "som",
+        "市场分析",
+        "行业分析",
+        "融资",
+        "投资",
+        "行业趋势",
+        "pestle",
+        "市场扫描",
+        "可行性评估",
+        "行业快扫",
+        "market size",
+        "market scan",
     ],
     upstream=[],
     downstream=["pm", "ops"],

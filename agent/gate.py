@@ -7,10 +7,10 @@ from tools import AUDIT_TOOLS, TOOL_REGISTRY
 
 
 class RoundType(Enum):
-    PLAN_SUBMIT = "plan_submit"        # submit_plan monopolizes the round
-    TOOL_EXEC = "tool_exec"            # normal tool execution
-    HITL_PAUSE = "hitl_pause"          # high-risk tool pause
-    PLAN_FIRST_BLOCK = "plan_first"    # no plan yet, block non-read-only tools
+    PLAN_SUBMIT = "plan_submit"  # submit_plan monopolizes the round
+    TOOL_EXEC = "tool_exec"  # normal tool execution
+    HITL_PAUSE = "hitl_pause"  # high-risk tool pause
+    PLAN_FIRST_BLOCK = "plan_first"  # no plan yet, block non-read-only tools
 
 
 def _is_read_only(tool_name: str) -> bool:
@@ -58,8 +58,7 @@ def classify_round(
 
     # Priority 3: audit tool present and not pre-confirmed
     has_unconfirmed_audit = any(
-        tc.name in AUDIT_TOOLS and tc.name not in confirmed_tools
-        for tc in tool_calls
+        tc.name in AUDIT_TOOLS and tc.name not in confirmed_tools for tc in tool_calls
     )
     if has_unconfirmed_audit and not _user_pre_confirmed(messages):
         return RoundType.HITL_PAUSE
@@ -72,15 +71,17 @@ def build_plan_first_block_results(tool_calls: list) -> list[dict]:
     """Build tool_result messages that block all tools when no plan exists."""
     results = []
     for tc in tool_calls:
-        results.append({
-            "type": "tool_result",
-            "tool_use_id": tc.id,
-            "content": (
-                "[系统拦截] 你必须先调用 submit_plan 提交执行计划，"
-                "等待用户确认后再执行。请勿直接调用工具。"
-            ),
-            "is_error": True,
-        })
+        results.append(
+            {
+                "type": "tool_result",
+                "tool_use_id": tc.id,
+                "content": (
+                    "[系统拦截] 你必须先调用 submit_plan 提交执行计划，"
+                    "等待用户确认后再执行。请勿直接调用工具。"
+                ),
+                "is_error": True,
+            }
+        )
     return results
 
 
@@ -104,6 +105,7 @@ def describe_tool_action(tool_name: str, tool_input: dict, operation: str) -> st
 
     try:
         from bot import TOOL_LABELS
+
         tool_label = TOOL_LABELS.get(tool_name, tool_name)
     except ImportError:
         tool_label = tool_name

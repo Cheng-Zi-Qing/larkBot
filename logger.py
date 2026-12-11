@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import config
@@ -104,8 +104,7 @@ def log_conversation(
                     if m.get("role") == "user"
                     and isinstance(m.get("content"), list)
                     and any(
-                        isinstance(c, dict) and c.get("type") == "tool_result"
-                        for c in m["content"]
+                        isinstance(c, dict) and c.get("type") == "tool_result" for c in m["content"]
                     )
                 ]
             ),

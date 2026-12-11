@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from . import assistant, pm, analyst, ops  # noqa: F401 — registers tools
+from . import analyst, assistant, ops, pm  # noqa: F401 — registers tools
 
 PERSONA_CATEGORIES: dict[str, set[str] | None] = {
     "assistant": None,  # all categories

@@ -1,11 +1,11 @@
 """Persona registry — rich persona definitions with routing and workflow support."""
+
 from __future__ import annotations
 
 from typing import Optional
 
-from .base import PersonaDef, BASE_RULES
-from . import assistant, analyst, pm, ops, reviewer
-
+from . import analyst, assistant, ops, pm, reviewer
+from .base import BASE_RULES, PersonaDef
 
 _REGISTRY: dict[str, PersonaDef] = {}
 
@@ -37,10 +37,7 @@ def build_system_prompt(key: str, workflow_context: str = "") -> str:
     for up_key in persona.upstream:
         up = _REGISTRY.get(up_key)
         if up and up.thinking_frameworks:
-            parts.append(
-                f"\n[可借用的{up.name}框架] "
-                + "；".join(up.thinking_frameworks[:3])
-            )
+            parts.append(f"\n[可借用的{up.name}框架] " + "；".join(up.thinking_frameworks[:3]))
 
     parts.append(f"\n{BASE_RULES}")
 

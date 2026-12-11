@@ -33,10 +33,10 @@ _BASE_PROMPT = (
     "你有 submit_plan 工具可用——当任务涉及3步以上操作时，必须先提交计划等用户确认后再执行。"
     "任务完成后，回复中必须包含交付物的链接或关键信息。"
     "\n[文档链接格式] 创建/编辑飞书文档时插入链接："
-    "默认 XML 格式用 <a href=\"URL\">显示文字</a>；"
+    '默认 XML 格式用 <a href="URL">显示文字</a>；'
     "Markdown 格式用 [显示文字](URL)。"
-    "链接预览卡片用 <a type=\"url-preview\" href=\"URL\">标题</a>；"
-    "书签块用 <bookmark name=\"标题\" href=\"URL\"></bookmark>。"
+    '链接预览卡片用 <a type="url-preview" href="URL">标题</a>；'
+    '书签块用 <bookmark name="标题" href="URL"></bookmark>。'
     "绝对不要用纯文本 URL 或错误的链接语法。"
 )
 
@@ -134,6 +134,7 @@ def get_rich_system_prompt(workflow_context: str = "") -> str:
     """
     try:
         import personas
+
         return personas.build_system_prompt(_current_persona, workflow_context)
     except Exception:
         return SYSTEM_PROMPT
@@ -146,9 +147,11 @@ def detect_persona_routing(user_message: str) -> str | None:
     """
     try:
         import personas
+
         return personas.detect_routing(user_message, _current_persona)
     except Exception:
         return None
+
 
 # --- Bot settings ---
 MAX_HISTORY = int(os.getenv("MAX_HISTORY", "30"))

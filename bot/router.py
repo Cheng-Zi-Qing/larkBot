@@ -1,4 +1,5 @@
 """bot/router.py — 消息路由：意图分类、任务管理、agent 调用。"""
+
 from __future__ import annotations
 
 import re
@@ -12,8 +13,8 @@ import agent
 import config
 import logger
 from agent.planner import _persisted_plans, _plans_lock, clear_persisted_plan
-from bot.transport import send_reply, dedup_check
-from bot import commands, callbacks
+from bot import callbacks, commands
+from bot.transport import dedup_check, send_reply
 
 _CONFIRM_KEYWORDS = ("执行", "确认", "好的", "可以", "继续", "没问题", "ok", "yes", "go")
 _CANCEL_KEYWORDS = ("取消", "算了", "不要了", "不用了", "不做了", "重来", "cancel", "stop")
@@ -35,6 +36,7 @@ _INTENT_PROMPT = (
 @dataclass
 class _ChatTask:
     """Tracks a running agent task for a chat."""
+
     cancel_event: threading.Event
     original_message: str
     request_id: str
@@ -49,6 +51,7 @@ def classify_intent(old_message: str, new_message: str) -> str:
     """LLM call to classify new message intent relative to running task."""
     try:
         import llm
+
         client = llm.get_client()
         prompt = _INTENT_PROMPT.format(old_message=old_message[:200], new_message=new_message[:200])
         resp = client.chat(
@@ -95,8 +98,14 @@ def handle_message(event: dict):
     if content.startswith("/"):
         forward = commands.handle(content, chat_id, request_id)
         if forward:
-            handle_message({"chat_id": forward.chat_id, "sender_id": forward.sender_id,
-                            "content": forward.content, "message_id": ""})
+            handle_message(
+                {
+                    "chat_id": forward.chat_id,
+                    "sender_id": forward.sender_id,
+                    "content": forward.content,
+                    "message_id": "",
+                }
+            )
         return
 
     # Check if there's a running task for this chat
@@ -106,19 +115,27 @@ def handle_message(event: dict):
     if active and not active.cancel_event.is_set():
         # Duplicate delivery: same content as running task — skip silently
         if content.strip() == active.original_message.strip():
-            print(f"[BOT] [{request_id}] Duplicate content skip (same as active task)", file=sys.stderr)
+            print(
+                f"[BOT] [{request_id}] Duplicate content skip (same as active task)",
+                file=sys.stderr,
+            )
             return
 
         # There's a running task — classify intent
         intent = classify_intent(active.original_message, content)
-        print(f"[BOT] [{request_id}] Intent: {intent} (old: {active.original_message[:40]})", file=sys.stderr)
+        print(
+            f"[BOT] [{request_id}] Intent: {intent} (old: {active.original_message[:40]})",
+            file=sys.stderr,
+        )
 
         if intent == "confirm":
             _run_task(request_id, chat_id, sender_id, content, message_id, clear_history=False)
             return
 
         elif intent == "status":
-            send_reply(chat_id, f"🔄 正在执行中: {active.original_message[:50]}\n请稍候，完成后会通知你。")
+            send_reply(
+                chat_id, f"🔄 正在执行中: {active.original_message[:50]}\n请稍候，完成后会通知你。"
+            )
             return
 
         elif intent == "cancel":
@@ -129,7 +146,10 @@ def handle_message(event: dict):
         elif intent == "supplement":
             active.cancel_event.set()
             merged = f"{active.original_message}\n\n[补充] {content}"
-            send_reply(chat_id, f"📝 收到补充，重新执行:\n原始: {active.original_message[:50]}\n补充: {content[:50]}")
+            send_reply(
+                chat_id,
+                f"📝 收到补充，重新执行:\n原始: {active.original_message[:50]}\n补充: {content[:50]}",
+            )
             _run_task(request_id, chat_id, sender_id, merged, message_id)
             return
 
@@ -139,7 +159,10 @@ def handle_message(event: dict):
             # CJK characters carry more meaning per char, so use a lower threshold.
             _short_threshold = 3 if re.search(r"[一-鿿぀-ヿ가-힯]", content) else 10
             if len(content.strip()) < _short_threshold:
-                send_reply(chat_id, f"🔄 正在执行中: {active.original_message[:50]}\n请稍候，完成后会通知你。")
+                send_reply(
+                    chat_id,
+                    f"🔄 正在执行中: {active.original_message[:50]}\n请稍候，完成后会通知你。",
+                )
                 return
             active.cancel_event.set()
             send_reply(chat_id, f"⏹️ 已取消旧任务: {active.original_message[:50]}\n▶️ 开始新任务")
@@ -187,8 +210,14 @@ def handle_message(event: dict):
     _run_task(request_id, chat_id, sender_id, content, message_id, clear_history=True)
 
 
-def _run_task(request_id: str, chat_id: str, sender_id: str, content: str, message_id: str,
-              clear_history: bool = True):
+def _run_task(
+    request_id: str,
+    chat_id: str,
+    sender_id: str,
+    content: str,
+    message_id: str,
+    clear_history: bool = True,
+):
     """Start a new agent task in the thread pool."""
     cancel_event = threading.Event()
     task = _ChatTask(cancel_event=cancel_event, original_message=content, request_id=request_id)
@@ -218,16 +247,25 @@ def _run_task(request_id: str, chat_id: str, sender_id: str, content: str, messa
 
 
 def _process_message(
-    request_id: str, chat_id: str, sender_id: str, content: str, message_id: str,
+    request_id: str,
+    chat_id: str,
+    sender_id: str,
+    content: str,
+    message_id: str,
     cancel_event: threading.Event | None = None,
 ):
     print(f"[BOT] [{request_id}] From {sender_id}: {content[:80]}", file=sys.stderr)
 
     try:
-        reply = agent.run(request_id, chat_id, content, sender_id=sender_id,
-                          on_progress=callbacks.make_progress_cb(chat_id, cancel_event),
-                          on_plan=callbacks.make_plan_cb(chat_id, cancel_event),
-                          cancel_event=cancel_event)
+        reply = agent.run(
+            request_id,
+            chat_id,
+            content,
+            sender_id=sender_id,
+            on_progress=callbacks.make_progress_cb(chat_id, cancel_event),
+            on_plan=callbacks.make_plan_cb(chat_id, cancel_event),
+            cancel_event=cancel_event,
+        )
 
         # If cancelled mid-run, don't send reply — new task owns the chat now
         if cancel_event and cancel_event.is_set():

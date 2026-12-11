@@ -1,4 +1,5 @@
 """Workflow registry — predefined step templates for complex tasks."""
+
 from __future__ import annotations
 
 import re
@@ -60,4 +61,4 @@ def build_workflow_context(wf: WorkflowDef, user_message: str) -> str:
 
 
 # Import all workflow modules to trigger registration
-from . import market_analysis, competitive_analysis, prd, content_plan, daily_ops, review
+from . import competitive_analysis, content_plan, daily_ops, market_analysis, prd, review

@@ -61,7 +61,9 @@ def check_lark_cli() -> dict:
     try:
         proc = subprocess.run(
             ["lark-cli", "auth", "status"],
-            capture_output=True, text=True, timeout=10,
+            capture_output=True,
+            text=True,
+            timeout=10,
         )
         if proc.returncode != 0:
             return result
@@ -83,13 +85,15 @@ def check_lark_cli() -> dict:
 def verify_anthropic_key(api_key: str, model: str, base_url: str = "") -> bool:
     try:
         import anthropic
+
         kwargs = {"api_key": api_key, "timeout": 15.0}
         if base_url:
             kwargs["base_url"] = base_url
         print("  正在连接...", end="", flush=True)
         client = anthropic.Anthropic(**kwargs)
         client.messages.create(
-            model=model, max_tokens=10,
+            model=model,
+            max_tokens=10,
             messages=[{"role": "user", "content": "hi"}],
         )
         print("\r", end="")
@@ -105,13 +109,15 @@ def verify_anthropic_key(api_key: str, model: str, base_url: str = "") -> bool:
 def verify_openai_key(api_key: str, model: str, base_url: str = "") -> bool:
     try:
         from openai import OpenAI
+
         kwargs = {"api_key": api_key, "timeout": 15.0}
         if base_url:
             kwargs["base_url"] = base_url
         print("  正在连接...", end="", flush=True)
         client = OpenAI(**kwargs)
         client.chat.completions.create(
-            model=model, max_tokens=10,
+            model=model,
+            max_tokens=10,
             messages=[{"role": "user", "content": "hi"}],
         )
         print("\r", end="")
@@ -195,15 +201,11 @@ def main():
 
     # [2] Base URL (compatible modes)
     if is_openai_compat:
-        values["base_url"] = ask_input(
-            f"[{step}] 输入 API Base URL (如 https://api.deepseek.com):"
-        )
+        values["base_url"] = ask_input(f"[{step}] 输入 API Base URL (如 https://api.deepseek.com):")
         values["base_url_key"] = "OPENAI_BASE_URL"
         step += 1
     elif is_anthropic_compat:
-        values["base_url"] = ask_input(
-            f"[{step}] 输入 API Base URL (如 https://your-proxy.com):"
-        )
+        values["base_url"] = ask_input(f"[{step}] 输入 API Base URL (如 https://your-proxy.com):")
         values["base_url_key"] = "ANTHROPIC_BASE_URL"
         step += 1
 
@@ -216,9 +218,7 @@ def main():
 
     # [N] Model
     if provider == "anthropic" and not is_anthropic_compat:
-        values["model"] = ask_choice(
-            f"[{step}] 选择模型:", ANTHROPIC_MODELS, allow_custom=True
-        )
+        values["model"] = ask_choice(f"[{step}] 选择模型:", ANTHROPIC_MODELS, allow_custom=True)
     elif provider == "anthropic" and is_anthropic_compat:
         values["model"] = ask_input(
             f"[{step}] 输入模型名 (如 claude-sonnet-4-20250514):",
@@ -227,9 +227,7 @@ def main():
     elif is_openai_compat:
         values["model"] = ask_input(f"[{step}] 输入模型名 (如 deepseek-chat):")
     else:
-        values["model"] = ask_choice(
-            f"[{step}] 选择模型:", OPENAI_MODELS, allow_custom=True
-        )
+        values["model"] = ask_choice(f"[{step}] 选择模型:", OPENAI_MODELS, allow_custom=True)
     step += 1
 
     # [N] Verify API Key

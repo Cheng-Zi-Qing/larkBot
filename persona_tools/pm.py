@@ -1,9 +1,9 @@
 """PM 专属工具: competitive_landscape, generate_prd"""
+
 from __future__ import annotations
 
-from tools import ToolDef, register, _schema
-from persona_tools._helpers import safe_call, llm_generate, save_to_doc, call_tool
-
+from persona_tools._helpers import call_tool, llm_generate, safe_call, save_to_doc
+from tools import ToolDef, _schema, register
 
 # ---------------------------------------------------------------------------
 # competitive_landscape
@@ -41,15 +41,23 @@ def competitive_landscape(inputs: dict, context: dict) -> str:
 
     parts = []
 
-    research = safe_call(rid, "web_research", {"topic": f"{product} competitive analysis market landscape 2024 2025"})
+    research = safe_call(
+        rid, "web_research", {"topic": f"{product} competitive analysis market landscape 2024 2025"}
+    )
     if research:
         parts.append(f"## 市场研究\n{research}")
 
-    tam = safe_call(rid, "web_search", {"query": f"{product} market size TAM SAM SOM revenue forecast"})
+    tam = safe_call(
+        rid, "web_search", {"query": f"{product} market size TAM SAM SOM revenue forecast"}
+    )
     if tam:
         parts.append(f"## 市场规模数据\n{tam}")
 
-    porters = safe_call(rid, "web_search", {"query": f"{product} industry analysis barriers entry supplier buyer power"})
+    porters = safe_call(
+        rid,
+        "web_search",
+        {"query": f"{product} industry analysis barriers entry supplier buyer power"},
+    )
     if porters:
         parts.append(f"## 行业结构\n{porters}")
 
@@ -57,7 +65,9 @@ def competitive_landscape(inputs: dict, context: dict) -> str:
     if pricing:
         parts.append(f"## 定价信息\n{pricing}")
 
-    reviews = safe_call(rid, "web_search", {"query": f"{product} user reviews complaints alternatives"})
+    reviews = safe_call(
+        rid, "web_search", {"query": f"{product} user reviews complaints alternatives"}
+    )
     if reviews:
         parts.append(f"## 用户评价\n{reviews}")
 
@@ -88,25 +98,36 @@ def competitive_landscape(inputs: dict, context: dict) -> str:
     return result
 
 
-register(ToolDef(
-    name="competitive_landscape",
-    description="结构化竞品分析",
-    identity="",
-    category="research",
-    label="竞品分析",
-    claude_schema=_schema(
-        "competitive_landscape",
-        "Research and generate a structured competitive analysis. "
-        "Combines web research, pricing data, user reviews with internal Feishu docs and discussions.",
-        {
-            "product": {"type": "string", "description": "Product name or market category to analyze"},
-            "focus": {"type": "string", "description": "Optional focus: pricing, PLG, enterprise, features"},
-            "save": {"type": "boolean", "description": "Save result as a Lark document (default false)"},
-        },
-        ["product"],
-    ),
-    python_func=competitive_landscape,
-))
+register(
+    ToolDef(
+        name="competitive_landscape",
+        description="结构化竞品分析",
+        identity="",
+        category="research",
+        label="竞品分析",
+        claude_schema=_schema(
+            "competitive_landscape",
+            "Research and generate a structured competitive analysis. "
+            "Combines web research, pricing data, user reviews with internal Feishu docs and discussions.",
+            {
+                "product": {
+                    "type": "string",
+                    "description": "Product name or market category to analyze",
+                },
+                "focus": {
+                    "type": "string",
+                    "description": "Optional focus: pricing, PLG, enterprise, features",
+                },
+                "save": {
+                    "type": "boolean",
+                    "description": "Save result as a Lark document (default false)",
+                },
+            },
+            ["product"],
+        ),
+        python_func=competitive_landscape,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
@@ -169,10 +190,7 @@ def generate_prd(inputs: dict, context: dict) -> str:
 
     collected = "\n\n".join(parts) if parts else "（无内部上下文数据）"
     prompt = (
-        f"需求: {feature}\n"
-        f"补充说明: {detail or '无'}\n\n"
-        f"内部上下文:\n{collected}\n\n"
-        "请生成 PRD。"
+        f"需求: {feature}\n补充说明: {detail or '无'}\n\n内部上下文:\n{collected}\n\n请生成 PRD。"
     )
     result = llm_generate(prompt, _PRD_SYSTEM)
 
@@ -183,22 +201,30 @@ def generate_prd(inputs: dict, context: dict) -> str:
     return result
 
 
-register(ToolDef(
-    name="generate_prd",
-    description="生成产品需求文档（PRD）",
-    identity="",
-    category="research",
-    label="生成 PRD",
-    claude_schema=_schema(
-        "generate_prd",
-        "Generate a structured PRD by gathering internal docs, team discussions, memory, and market references. "
-        "Optionally saves to a Lark document.",
-        {
-            "feature": {"type": "string", "description": "Feature name or requirement description"},
-            "detail": {"type": "string", "description": "Additional context or requirements"},
-            "save": {"type": "boolean", "description": "Save result as a Lark document (default false)"},
-        },
-        ["feature"],
-    ),
-    python_func=generate_prd,
-))
+register(
+    ToolDef(
+        name="generate_prd",
+        description="生成产品需求文档（PRD）",
+        identity="",
+        category="research",
+        label="生成 PRD",
+        claude_schema=_schema(
+            "generate_prd",
+            "Generate a structured PRD by gathering internal docs, team discussions, memory, and market references. "
+            "Optionally saves to a Lark document.",
+            {
+                "feature": {
+                    "type": "string",
+                    "description": "Feature name or requirement description",
+                },
+                "detail": {"type": "string", "description": "Additional context or requirements"},
+                "save": {
+                    "type": "boolean",
+                    "description": "Save result as a Lark document (default false)",
+                },
+            },
+            ["feature"],
+        ),
+        python_func=generate_prd,
+    )
+)

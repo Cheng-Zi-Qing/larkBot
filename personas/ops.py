@@ -1,4 +1,5 @@
 """运营专家 persona definition."""
+
 from __future__ import annotations
 
 from personas.base import PersonaDef
@@ -41,11 +42,22 @@ PERSONA = PersonaDef(
         "North Star Metric 定义",
     ],
     routing_signals=[
-        "内容策划", "内容运营", "content",
-        "活动", "campaign", "活动策划",
-        "获客", "渠道", "channel", "cac",
-        "增长", "growth", "冷启动",
-        "社群", "community", "运营方案",
+        "内容策划",
+        "内容运营",
+        "content",
+        "活动",
+        "campaign",
+        "活动策划",
+        "获客",
+        "渠道",
+        "channel",
+        "cac",
+        "增长",
+        "growth",
+        "冷启动",
+        "社群",
+        "community",
+        "运营方案",
     ],
     upstream=["analyst", "pm"],
     downstream=[],

@@ -13,7 +13,7 @@ _history_lock = threading.Lock()
 def trim(chat_id: str):
     msgs = history[chat_id]
     if len(msgs) > config.MAX_HISTORY * 2:
-        history[chat_id] = msgs[-(config.MAX_HISTORY * 2):]
+        history[chat_id] = msgs[-(config.MAX_HISTORY * 2) :]
 
 
 def sanitize_messages(messages: list[dict]) -> list[dict]:
@@ -31,7 +31,8 @@ def sanitize_messages(messages: list[dict]) -> list[dict]:
 
         if role == "assistant" and isinstance(content, list):
             text_blocks = [
-                b for b in content
+                b
+                for b in content
                 if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
             ]
             if text_blocks:
@@ -43,8 +44,7 @@ def sanitize_messages(messages: list[dict]) -> list[dict]:
 
         elif role == "user" and isinstance(content, list):
             has_tool_result = any(
-                isinstance(b, dict) and b.get("type") == "tool_result"
-                for b in content
+                isinstance(b, dict) and b.get("type") == "tool_result" for b in content
             )
             if has_tool_result:
                 continue

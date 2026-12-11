@@ -2,23 +2,26 @@ from __future__ import annotations
 
 import sys
 
-from bot.formatter import TOOL_LABELS  # noqa: F401
-from bot.router import handle_message  # noqa: F401
-
-# Side-effect imports: register tools
-import web_tools  # noqa: F401
 import memory  # noqa: F401
 import persona_tools  # noqa: F401
 import plan_tool  # noqa: F401
 
+# Side-effect imports: register tools
+import web_tools  # noqa: F401
+from bot.formatter import TOOL_LABELS  # noqa: F401
+from bot.router import handle_message  # noqa: F401
+
+
 def main():
     """Bot 入口：启动 event consumer + 主循环。"""
     import json
+
     import config
     import hooks
     import logger
-    from bot.consumer import start_event_consumer, shutdown_consumer
-    from bot.router import handle_message as _handle, _executor, shutdown
+    from bot.consumer import shutdown_consumer, start_event_consumer
+    from bot.router import _executor, shutdown
+    from bot.router import handle_message as _handle
 
     config.validate()
     hooks.load_custom_hooks()
