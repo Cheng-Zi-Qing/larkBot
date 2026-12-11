@@ -11,3 +11,4 @@ data/
 .ruff_cache/
 .venv/
 mutants/
+.claude/settings.local.json
