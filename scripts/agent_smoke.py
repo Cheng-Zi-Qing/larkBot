@@ -2,10 +2,10 @@
 """Local agent integration test — runs agent.run() directly without Feishu.
 
 Usage:
-    python3 test_agent.py                    # run all test cases
-    python3 test_agent.py "自定义消息"        # run a single custom message
-    python3 test_agent.py --case 2           # run specific case by index
-    python3 test_agent.py --dry              # only test workflow matching, no LLM call
+    make test-agent                          # run all test cases
+    uv run python -m scripts.agent_smoke "自定义消息"        # run a single custom message
+    uv run python -m scripts.agent_smoke --case 2           # run specific case by index
+    make test-dry                               # only test workflow matching, no LLM call
 """
 
 from __future__ import annotations

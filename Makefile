@@ -57,7 +57,7 @@ typecheck:
 	$(UV) mypy .
 
 test:
-	$(UV) pytest
+	$(UV) pytest --cov --cov-report=term-missing:skip-covered
 
 check: fmt-check lint typecheck test
 

@@ -93,7 +93,7 @@ max-statements = 40
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-q --strict-markers --cov --cov-report=term-missing:skip-covered"
+addopts = "-q --strict-markers"
 
 [tool.coverage.run]
 branch = true

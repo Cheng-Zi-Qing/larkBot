@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import sys
 
+# Import order sets the LLM tool order; pinned by test_registration_order.py.
+# isort: off
+from bot.formatter import TOOL_LABELS  # noqa: F401
+from bot.router import handle_message  # noqa: F401
+import web_tools  # noqa: F401
 import memory  # noqa: F401
 import persona_tools  # noqa: F401
 import plan_tool  # noqa: F401
-
-# Side-effect imports: register tools
-import web_tools  # noqa: F401
-from bot.formatter import TOOL_LABELS  # noqa: F401
-from bot.router import handle_message  # noqa: F401
+# isort: on
 
 
 def main():
