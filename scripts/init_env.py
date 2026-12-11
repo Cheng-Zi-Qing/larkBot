@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-ENV_PATH = Path(__file__).parent / ".env"
+ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 
 ANTHROPIC_MODELS = [
     ("claude-sonnet-4-20250514", "Claude Sonnet 4 (推荐)"),
@@ -126,7 +126,7 @@ def verify_openai_key(api_key: str, model: str, base_url: str = "") -> bool:
 
 def write_env(values: dict):
     lines = [
-        "# larkBot 配置 (由 setup.py 生成)",
+        "# larkBot 配置 (由 scripts/init_env.py 生成)",
         f"LLM_PROVIDER={values['provider']}",
         "",
     ]

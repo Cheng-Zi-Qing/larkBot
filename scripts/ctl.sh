@@ -33,7 +33,7 @@ cmd_start() {
 
     echo "Starting $APP_NAME..."
     cd "$ROOT_DIR"
-    nohup python3 -m bot >> "$LOG_FILE" 2>&1 &
+    nohup uv run --frozen python -m bot >> "$LOG_FILE" 2>&1 &
     local pid=$!
     echo "$pid" > "$PID_FILE"
     sleep 1

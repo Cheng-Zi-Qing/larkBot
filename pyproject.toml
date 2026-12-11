@@ -1,0 +1,73 @@
+[project]
+name = "larkbot"
+version = "0.2.0"
+description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anthropic>=0.42.0",
+    "openai>=1.30.0",
+    "python-dotenv>=1.0.0",
+    "tavily-python>=0.5.0",
+    "exa-py>=1.0.0",
+    "duckduckgo-search>=6.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "hypothesis>=6.120",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "import-linter>=2.1",
+    "mutmut>=3.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["logs", "data", "run"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "B", "UP", "SIM", "C90", "PL", "PT", "RUF", "ERA", "T20", "FIX", "PGH", "S", "TID", "DTZ"]
+preview = true
+explicit-preview-rules = true
+extend-select = ["PLR0917", "PLR1702"]
+ignore = ["PLR0913", "PLR0915"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-positional-args = 3
+max-nested-blocks = 3
+max-branches = 10
+max-args = 7
+max-statements = 40
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.cast".msg = "Casts around the type checker. Build the value through its constructor instead."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004", "PLR0917"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers --cov --cov-report=term-missing:skip-covered"
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = ["tests/*", "scripts/*", ".venv/*"]
+
+[tool.coverage.report]
+skip_empty = true
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+exclude = ["^logs/", "^data/", "^run/", "^\\.venv/"]
