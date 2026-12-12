@@ -6,6 +6,38 @@ from workflows import WorkflowDef, register
 
 register(
     WorkflowDef(
+        id="doc_comment_review",
+        name="审阅文档（写评论）",
+        persona="reviewer",
+        trigger_patterns=[
+            "审阅文档",
+            "审阅这篇",
+            "审阅一下这篇",
+            "批注",
+            "加评论",
+            "写评论",
+            "评论到文档",
+        ],
+        steps=[
+            "read_doc 读全文（长文档先 outline，再按节读），detail=with-ids 拿到段落 ID",
+            "逐节审读：事实、推理、落地三个维度，每条意见对应到具体段落",
+            "一次性提交所有 add_comment（每条挂在对应段落的 block_id 上，写清问题和改法），"
+            "等用户确认后发出",
+            "在聊天里给汇总：评论总数、按严重度排的最重要几条（附所在段落）",
+        ],
+        tools_hint=["read_doc", "add_comment", "list_comments"],
+        output_template=(
+            "## 审阅完成：共 {N} 条评论\n"
+            "🔴 {条数} 🟠 {条数} 🟡 {条数}\n\n"
+            "### 最需要先处理的\n"
+            "1. 🔴 {节名}「{引用}」— {问题}\n"
+            "2. 🟠 {节名}「{引用}」— {问题}"
+        ),
+    )
+)
+
+register(
+    WorkflowDef(
         id="report_review",
         name="报告审查（第一轮）",
         persona="reviewer",

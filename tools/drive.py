@@ -244,38 +244,6 @@ register(
 
 register(
     ToolDef(
-        name="drive_comment",
-        description="给云文档添加评论",
-        identity="user",
-        category="write",
-        label="文档评论",
-        claude_schema=_schema(
-            "drive_comment",
-            "Add a comment to a document in Drive",
-            {
-                "doc": {"type": "string", "description": "Document URL or token"},
-                "content": {"type": "string", "description": "Comment content"},
-            },
-            ["doc", "content"],
-        ),
-        build_command=lambda i: [
-            "lark-cli",
-            "drive",
-            "+add-comment",
-            "--as",
-            "user",
-            "--format",
-            "json",
-            "--doc",
-            i["doc"],
-            "--content",
-            i["content"],
-        ],
-    )
-)
-
-register(
-    ToolDef(
         name="drive_inspect",
         description="查看云空间文件元信息（类型/权限/token）",
         identity="user",

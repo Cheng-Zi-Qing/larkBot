@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from shared.lark_cli import literal_value
 from tools import ToolDef, _schema, register
 
 register(
@@ -179,6 +180,53 @@ register(
                 else []
             ),
             "--apply",
+        ],
+    )
+)
+
+register(
+    ToolDef(
+        name="wiki_copy_node",
+        description="复制一个知识库节点（只复制这一页，不含子页面）到某个知识库或某个节点下面",
+        identity="user",
+        category="organize",
+        label="复制知识库节点",
+        claude_schema=_schema(
+            "wiki_copy_node",
+            "Copy one wiki node (not its children) into a wiki space or under a parent node",
+            {
+                "space_id": {"type": "string", "description": "Source wiki space ID"},
+                "node_token": {"type": "string", "description": "Node token to copy"},
+                "target_space_id": {
+                    "type": "string",
+                    "description": "Target wiki space ID (give this or target_parent_node_token)",
+                },
+                "target_parent_node_token": {
+                    "type": "string",
+                    "description": "Target parent node token",
+                },
+                "title": {"type": "string", "description": "New title; omit to keep the original"},
+            },
+            ["space_id", "node_token"],
+        ),
+        build_command=lambda i: [
+            "lark-cli",
+            "wiki",
+            "+node-copy",
+            "--as",
+            "user",
+            "--space-id",
+            i["space_id"],
+            "--node-token",
+            i["node_token"],
+            *(["--target-space-id", i["target_space_id"]] if i.get("target_space_id") else []),
+            *(
+                ["--target-parent-node-token", i["target_parent_node_token"]]
+                if i.get("target_parent_node_token")
+                else []
+            ),
+            *(["--title", literal_value(i["title"])] if i.get("title") else []),
+            "--yes",
         ],
     )
 )

@@ -17,6 +17,7 @@ MODULES = (
     "shared/restart_policy.py",
     "docs_access/requests.py",
     "docs_access/undo.py",
+    "docs_access/collab.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0
