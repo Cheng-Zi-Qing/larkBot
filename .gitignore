@@ -4,7 +4,8 @@ __pycache__/
 logs/*.jsonl
 logs/bot.log
 run/
-data/
+data/*
+!data/jobs.example.yaml
 .coverage
 .pytest_cache/
 .mypy_cache/

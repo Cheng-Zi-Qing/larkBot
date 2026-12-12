@@ -1,5 +1,5 @@
 .PHONY: init install start stop restart status logs clean test-llm test-dry test-agent \
-	fmt fmt-check lint lint-hints typecheck test check check-fast verify
+	fmt fmt-check lint lint-hints typecheck test mutate check check-fast verify
 
 CTL = ./scripts/ctl.sh
 UV = uv run --frozen
@@ -49,6 +49,7 @@ fmt-check:
 
 lint:
 	$(UV) ruff check .
+	$(UV) lint-imports
 
 lint-hints:
 	$(UV) ruff check . --select PLR0913,PLR0915 --exit-zero
@@ -59,6 +60,11 @@ typecheck:
 test:
 	$(UV) pytest --cov --cov-report=term-missing:skip-covered
 
+mutate:
+	rm -rf mutants
+	$(UV) mutmut run
+	$(UV) python -m scripts.mutation_gate
+
 check: fmt-check lint typecheck test
 
 check-fast:
@@ -67,4 +73,4 @@ check-fast:
 	$(UV) ruff check $(FILE)
 	$(UV) mypy $(FILE)
 
-verify: check
+verify: check mutate

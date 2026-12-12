@@ -101,17 +101,17 @@ addopts = "-q --strict-markers"
 [tool.coverage.run]
 branch = true
 source = ["."]
-omit = ["tests/*", "scripts/*", ".venv/*"]
+omit = ["tests/*", "scripts/*", ".venv/*", "mutants/*"]
 
 [tool.coverage.report]
 skip_empty = true
-fail_under = 29
+fail_under = 46
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 explicit_package_bases = true
-exclude = ["^logs/", "^data/", "^run/", "^\\.venv/"]
+exclude = ["^logs/", "^data/", "^run/", "^mutants/", "^\\.venv/"]
 
 [[tool.mypy.overrides]]
 module = [
@@ -151,3 +151,91 @@ module = [
     "workflows",
 ]
 ignore_errors = true
+
+[tool.importlinter]
+root_packages = ["jobs", "shared"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "jobs layers point inward"
+type = "layers"
+layers = [
+    "jobs.wiring",
+    "jobs.loop | jobs.store | jobs.history | jobs.notify | jobs.runner",
+    "jobs.service",
+    "jobs.ports",
+    "jobs.policy | jobs.views",
+    "jobs.spec",
+    "jobs.schedule",
+    "jobs.model",
+]
+
+[[tool.importlinter.contracts]]
+name = "jobs domain does not touch infrastructure"
+type = "forbidden"
+source_modules = ["jobs.spec", "jobs.schedule", "jobs.policy", "jobs.model", "jobs.views"]
+forbidden_modules = [
+    "jobs.service",
+    "jobs.ports",
+    "jobs.store",
+    "jobs.history",
+    "jobs.notify",
+    "jobs.runner",
+    "jobs.loop",
+    "jobs.wiring",
+    "sqlite3",
+    "subprocess",
+    "asyncio",
+    "dotenv",
+]
+
+[[tool.importlinter.contracts]]
+name = "jobs service depends on ports, not infrastructure"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["jobs.service"]
+forbidden_modules = [
+    "jobs.store",
+    "jobs.history",
+    "jobs.notify",
+    "jobs.runner",
+    "jobs.loop",
+    "jobs.wiring",
+    "sqlite3",
+    "subprocess",
+    "asyncio",
+    "ruamel",
+    "dotenv",
+]
+
+[[tool.importlinter.contracts]]
+name = "jobs and shared stay independent of the rest of the bot"
+type = "forbidden"
+source_modules = ["jobs", "shared"]
+forbidden_modules = [
+    "bot",
+    "agent",
+    "tools",
+    "memory",
+    "llm",
+    "config",
+    "hooks",
+    "logger",
+    "personas",
+    "persona_tools",
+    "workflows",
+    "web_tools",
+    "plan_tool",
+    "embedding",
+]
+
+[[tool.importlinter.contracts]]
+name = "shared does not import jobs"
+type = "forbidden"
+source_modules = ["shared"]
+forbidden_modules = ["jobs"]
+
+[tool.mutmut]
+source_paths = ["jobs/policy.py", "jobs/schedule.py", "jobs/spec.py", "jobs/service.py"]
+pytest_add_cli_args_test_selection = ["tests/unit/jobs/"]
+also_copy = ["jobs/", "shared/", "tests/", "config.py", "bot/", "pyproject.toml"]
