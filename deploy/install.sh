@@ -12,6 +12,8 @@ BASE_PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 PLACEHOLDER_SUFFIX="xxx"
 BOOTOUT_WAIT_SECONDS=65
 STOP_WAIT_SECONDS=20
+LSOF="/usr/sbin/lsof"
+BOT_COMMAND_PATTERN="*/.venv/bin/python -m bot"
 
 DRY_RUN=0
 for argument in "$@"; do
@@ -96,8 +98,9 @@ lint_plist() {
 }
 
 check_runtime_config() {
+    local agent_path="$1"
     local output
-    if ! output="$(cd "${REPO_DIR}" && "${REPO_DIR}/.venv/bin/python" -c 'import config; config.validate()' 2>&1)"; then
+    if ! output="$(cd "${REPO_DIR}" && env -i HOME="${HOME}" PATH="${agent_path}" "${REPO_DIR}/.venv/bin/python" -c 'import config; config.validate()' 2>&1)"; then
         printf '%s\n' "${output}" >&2
         die "${EXIT_BAD_ENV}" "启动自检没通过（上面是 bot 自己的报错）。还没有停掉旧进程，也没有安装任何东西。请修好 .env 后重新运行 deploy/install.sh。"
     fi
@@ -111,6 +114,27 @@ is_alive() {
     kill -0 "$1" 2>/dev/null
 }
 
+cwd_of() {
+    "${LSOF}" -a -d cwd -p "$1" -Fn 2>/dev/null | sed -n 's/^n//p' | head -n 1 || true
+}
+
+runs_in_this_repo() {
+    local cwd
+    cwd="$(cwd_of "$1")"
+    [ -n "${cwd}" ] && [ "${cwd}" -ef "${REPO_DIR}" ]
+}
+
+refuse_foreign_bot() {
+    local pid="$1"
+    {
+        printf '错误：%s 指向的进程仍在运行，看起来是另一份 larkBot：\n' "${PID_FILE}"
+        printf '  PID %s：%s\n' "${pid}" "$(command_of "${pid}")"
+        printf '为避免同一条消息被回复两次，已停止，没有安装任何东西。\n'
+        printf '确认它可以停之后，运行 kill %s，等它退出，再重新运行 deploy/install.sh。\n' "${pid}"
+    } >&2
+    exit "${EXIT_BOT_RUNNING}"
+}
+
 stop_ctl_started_bot() {
     [ -f "${PID_FILE}" ] || return 0
     local pid
@@ -118,10 +142,18 @@ stop_ctl_started_bot() {
     case "${pid}" in
         ''|*[!0-9]*) warn "${PID_FILE} 里的内容不是 PID，已忽略。"; return 0 ;;
     esac
-    local expected="${REPO_DIR}/.venv/bin/python -m bot"
-    if [ "$(command_of "${pid}")" != "${expected}" ]; then
-        say "${PID_FILE} 指向的进程（PID ${pid}）不是这个仓库的 bot，不会动它。"
-        return 0
+    local command expected="${REPO_DIR}/.venv/bin/python -m bot"
+    command="$(command_of "${pid}")"
+    if [ "${command}" != "${expected}" ]; then
+        case "${command}" in
+            ${BOT_COMMAND_PATTERN})
+                runs_in_this_repo "${pid}" || refuse_foreign_bot "${pid}"
+                ;;
+            *)
+                say "${PID_FILE} 指向的进程（PID ${pid}）不是 larkBot，不会动它。"
+                return 0
+                ;;
+        esac
     fi
     say "发现 ctl.sh 启动的旧 bot（PID ${pid}），先停掉，避免同一条消息被回复两次..."
     local children child waited=0
@@ -140,6 +172,23 @@ stop_ctl_started_bot() {
         esac
     done
     rm -f "${PID_FILE}"
+}
+
+refuse_when_a_bot_is_still_running() {
+    local pid
+    for pid in $(pgrep -f '/\.venv/bin/python -m bot' 2>/dev/null || true); do
+        case "$(command_of "${pid}")" in
+            ${BOT_COMMAND_PATTERN}) ;;
+            *) continue ;;
+        esac
+        if runs_in_this_repo "${pid}"; then
+            {
+                printf '错误：这个仓库里还有一个 bot 在运行：PID %s：%s\n' "${pid}" "$(command_of "${pid}")"
+                printf '再启动一个会让每条消息被回复两次，已停止。运行 kill %s，等它退出，再重新运行 deploy/install.sh。\n' "${pid}"
+            } >&2
+            exit "${EXIT_BOT_RUNNING}"
+        fi
+    done
 }
 
 wait_until_unloaded() {
@@ -180,7 +229,7 @@ say "同步依赖..."
 (cd "${REPO_DIR}" && uv sync --frozen) \
     || die 1 "uv sync --frozen 失败：看上面的报错，修好后重新运行 deploy/install.sh。"
 
-check_runtime_config
+check_runtime_config "${AGENT_PATH}"
 
 stop_ctl_started_bot
 
@@ -189,6 +238,7 @@ cp "${RENDERED}" "${PLIST_TARGET}"
 
 launchctl bootout "${LAUNCHD_DOMAIN}/${AGENT_LABEL}" 2>/dev/null || true
 wait_until_unloaded
+refuse_when_a_bot_is_still_running
 launchctl bootstrap "${LAUNCHD_DOMAIN}" "${PLIST_TARGET}" \
     || die 1 "launchctl bootstrap 失败：看上面的报错。可以先 launchctl bootout ${LAUNCHD_DOMAIN}/${AGENT_LABEL} 再重新运行 deploy/install.sh。"
 

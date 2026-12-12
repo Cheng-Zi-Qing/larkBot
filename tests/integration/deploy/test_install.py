@@ -232,7 +232,8 @@ def test_a_failing_startup_self_check_stops_before_anything_is_changed(
     (world.repo / "run").mkdir()
     (world.repo / "run" / "bot.pid").write_text(str(unrelated), encoding="utf-8")
     try:
-        outcome = world.run("install.sh", extra_env={"FAKE_CONFIG_FAIL": "HEALTHCHECK_URL bad"})
+        (world.repo / "config_fail").write_text("HEALTHCHECK_URL bad", encoding="utf-8")
+        outcome = world.run("install.sh")
 
         assert outcome.returncode == 3
         assert "HEALTHCHECK_URL bad" in outcome.output
@@ -325,3 +326,89 @@ def test_the_local_change_guard_only_suggests_the_extension_directories(
 
     assert "tools_custom/" in outcome.output
     assert "提交" not in outcome.output
+
+
+def kill_if_alive(*pids: int) -> None:
+    for pid in pids:
+        if is_alive(pid):
+            os.kill(pid, signal.SIGKILL)
+
+
+def test_a_bot_started_through_a_symlinked_path_is_still_recognised_and_stopped(
+    world: DeployWorld,
+) -> None:
+    alias = world.root / "alias"
+    alias.symlink_to(world.repo)
+    pid = world.spawn_orphan(f'cd "{alias}" && exec "{alias}/.venv/bin/python" -m bot')
+    (world.repo / "run").mkdir()
+    (world.repo / "run" / "bot.pid").write_text(str(pid), encoding="utf-8")
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and "bot" not in command_of(pid):
+            time.sleep(0.05)
+
+        outcome = world.run("install.sh")
+
+        assert outcome.returncode == 0, outcome.output
+        assert wait_until_dead(pid)
+    finally:
+        kill_if_alive(pid)
+
+
+def command_of(pid: int) -> str:
+    _, output = execute(
+        ["/bin/ps", "-o", "command=", "-p", str(pid)], cwd=Path("/"), environment={}
+    )
+    return output.strip()
+
+
+def test_a_bot_from_another_checkout_stops_the_install_with_exit_4(
+    world: DeployWorld, tmp_path: Path
+) -> None:
+    other = tmp_path / "elsewhere"
+    (other / ".venv" / "bin").mkdir(parents=True)
+    (other / ".venv" / "bin" / "python").symlink_to(world.repo / ".venv" / "bin" / "python")
+    (other / "bot").mkdir()
+    (other / "bot" / "__main__.py").write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
+    pid = world.spawn_orphan(f'cd "{other}" && exec "{other}/.venv/bin/python" -m bot')
+    (world.repo / "run").mkdir()
+    (world.repo / "run" / "bot.pid").write_text(str(pid), encoding="utf-8")
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and "bot" not in command_of(pid):
+            time.sleep(0.05)
+
+        outcome = world.run("install.sh")
+
+        assert outcome.returncode == 4
+        assert str(pid) in outcome.output
+        assert "kill" in outcome.output
+        assert is_alive(pid)
+        assert calls_starting_with(outcome.calls, "launchctl bootstrap") == []
+    finally:
+        kill_if_alive(pid)
+
+
+def test_a_bot_still_running_in_this_checkout_blocks_the_bootstrap(world: DeployWorld) -> None:
+    pid = world.spawn_orphan(f'cd "{world.repo}" && exec "{world.repo}/.venv/bin/python" -m bot')
+    try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and "bot" not in command_of(pid):
+            time.sleep(0.05)
+
+        outcome = world.run("install.sh")
+
+        assert outcome.returncode == 4
+        assert str(pid) in outcome.output
+        assert calls_starting_with(outcome.calls, "launchctl bootstrap") == []
+        assert is_alive(pid)
+    finally:
+        kill_if_alive(pid)
+
+
+def test_the_self_check_does_not_see_variables_exported_only_in_the_shell(
+    world: DeployWorld,
+) -> None:
+    outcome = world.run("install.sh", extra_env={"LEAKY_KEY": "1"})
+
+    assert outcome.returncode == 0, outcome.output

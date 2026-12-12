@@ -28,8 +28,11 @@ import sys
 
 
 def validate():
-    if os.environ.get("FAKE_CONFIG_FAIL"):
-        sys.exit(os.environ["FAKE_CONFIG_FAIL"])
+    if os.environ.get("LEAKY_KEY"):
+        sys.exit("shell-only variable leaked into the self-check")
+    marker = os.path.join(os.path.dirname(__file__), "config_fail")
+    if os.path.exists(marker):
+        sys.exit(open(marker).read())
 """
 FAKE_BOT = """\
 import subprocess
