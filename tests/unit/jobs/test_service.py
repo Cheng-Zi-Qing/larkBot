@@ -21,6 +21,7 @@ from tests.fakes.source import InMemoryJobsSource
 from tests.fakes.state import InMemoryStateStore
 
 HOUR = timedelta(hours=1)
+START_TIMES = {777: "started-777", 5001: "started-5001"}
 
 
 @dataclass
@@ -64,6 +65,7 @@ def build_harness(
         state=state,
         process_groups=groups,
         boot_id=boot_id,
+        process_start=START_TIMES.get,
         clock=clock,
         new_run_id=lambda: f"run-{next(ids)}",
         submit=deferred.append,
@@ -319,6 +321,7 @@ def rebuild_after_history(old: Harness, *, boot_id: str | None = "boot-1") -> Ha
         state=old.state,
         process_groups=old.groups,
         boot_id=boot_id,
+        process_start=START_TIMES.get,
         clock=old.clock,
         new_run_id=lambda: f"boot-{next(ids)}",
         submit=deferred.append,
@@ -718,7 +721,11 @@ def test_shutdown_writes_a_final_heartbeat() -> None:
 
 
 def leave_orphan(
-    harness: Harness, *, scheduled_at: datetime = T0, boot_id: str | None = "boot-1"
+    harness: Harness,
+    *,
+    scheduled_at: datetime = T0,
+    boot_id: str | None = "boot-1",
+    leader_started: str | None = "started-777",
 ) -> None:
     harness.history.save_running(
         build_run(
@@ -732,6 +739,7 @@ def leave_orphan(
         ),
         process_group_id=777,
         boot_id=boot_id,
+        leader_started=leader_started,
     )
 
 
@@ -949,3 +957,34 @@ def test_pausing_while_the_bot_is_down_still_restarts_the_clock_on_resume() -> N
     harness.service.check_stalls(harness.clock.now())
 
     assert harness.notifier.sent == []
+
+
+def test_the_running_row_records_the_leader_start_time() -> None:
+    harness = build_harness()
+    seen: list[str | None] = []
+    harness.runner.during_run = lambda: seen.extend(
+        entry.leader_started for entry in harness.history.running_runs()
+    )
+
+    run_ok(harness)
+
+    assert seen == ["started-5001"]
+
+
+def test_a_group_whose_leader_started_at_a_different_time_is_never_signalled() -> None:
+    harness = build_harness(now=T0 + HOUR)
+    leave_orphan(harness, leader_started="started-long-ago")
+
+    harness.service.recover_interrupted()
+
+    assert harness.groups.terminated == []
+    assert harness.history.runs[0].status is RunStatus.INTERRUPTED
+
+
+def test_rows_without_a_leader_start_time_are_never_signalled() -> None:
+    harness = build_harness(now=T0 + HOUR)
+    leave_orphan(harness, leader_started=None)
+
+    harness.service.recover_interrupted()
+
+    assert harness.groups.terminated == []

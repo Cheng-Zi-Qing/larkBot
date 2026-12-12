@@ -21,7 +21,12 @@ class RunHistory(Protocol):
     def last_success_at(self, job_id: str) -> datetime | None: ...
 
     def save_running(
-        self, run: RunRecord, *, process_group_id: int, boot_id: str | None = None
+        self,
+        run: RunRecord,
+        *,
+        process_group_id: int,
+        boot_id: str | None = None,
+        leader_started: str | None = None,
     ) -> None: ...
 
     def running_runs(self) -> list[RunningRun]: ...

@@ -35,6 +35,7 @@ class Rig:
             state=self.state,
             process_groups=self.groups,
             boot_id="boot-1",
+            process_start=lambda group_id: None,
             clock=self.clock,
             new_run_id=lambda: "run-x",
             submit=self.deferred.append,

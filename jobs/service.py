@@ -67,6 +67,7 @@ class JobsService:
         state: StateStore,
         process_groups: ProcessGroups,
         boot_id: str | None,
+        process_start: Callable[[int], str | None],
         clock: Clock,
         new_run_id: Callable[[], str],
         submit: Callable[[Callable[[], object]], object],
@@ -78,6 +79,7 @@ class JobsService:
         self._state = state
         self._process_groups = process_groups
         self._boot_id = boot_id
+        self._process_start = process_start
         self._clock = clock
         self._new_run_id = new_run_id
         self._submit = submit
@@ -159,7 +161,11 @@ class JobsService:
             self._save_interrupted(entry.run, marker=marker)
 
     def _same_boot(self, entry: RunningRun) -> bool:
-        return self._boot_id is not None and entry.boot_id == self._boot_id
+        if self._boot_id is None or entry.boot_id != self._boot_id:
+            return False
+        if entry.process_group_id is None or entry.leader_started is None:
+            return False
+        return self._process_start(entry.process_group_id) == entry.leader_started
 
     def record_skip(self, job: JobSpec, *, status: RunStatus, scheduled_at: datetime) -> None:
         now = self._clock.now()
@@ -385,6 +391,7 @@ class JobsService:
             ),
             process_group_id=group_id,
             boot_id=self._boot_id,
+            leader_started=self._process_start(group_id),
         )
 
     def _crashed(

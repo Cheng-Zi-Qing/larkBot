@@ -151,3 +151,17 @@ def test_the_boot_id_is_stored_with_a_running_row(tmp_path: Path) -> None:
     )
 
     assert [entry.boot_id for entry in history.running_runs()] == ["boot-9", None]
+
+
+def test_the_leader_start_time_is_stored_with_a_running_row(tmp_path: Path) -> None:
+    history = build_history(tmp_path)
+    history.save_running(
+        build_run(status=RunStatus.RUNNING, finished_at=T0),
+        process_group_id=1,
+        boot_id="boot-9",
+        leader_started="Thu Dec 11 08:00:00 2026",
+    )
+
+    assert [entry.leader_started for entry in history.running_runs()] == [
+        "Thu Dec 11 08:00:00 2026"
+    ]

@@ -8,6 +8,7 @@ from pathlib import Path
 
 from jobs.history import SqliteRunHistory
 from jobs.model import AlertKind, RunRecord, RunStatus, RunTrigger
+from jobs.process_start import PsStartTime
 from jobs.settings import JobsSettings
 from jobs.wiring import SystemClock, read_project_version, start
 from shared.result import Ok
@@ -52,6 +53,7 @@ def test_started_runtime_announces_itself_and_runs_manual_jobs_for_real(tmp_path
         notifier=notifier,
         clock=SystemClock(),
         boot_id=lambda: "boot-1",
+        process_start=PsStartTime().start_time,
         version="9.9.9",
         parent_env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
     )
@@ -80,6 +82,7 @@ def test_shutdown_stops_the_scheduler_thread(tmp_path: Path) -> None:
         notifier=RecordingNotifier(),
         clock=SystemClock(),
         boot_id=lambda: "boot-1",
+        process_start=PsStartTime().start_time,
         version="1",
         parent_env={"PATH": "/usr/bin:/bin"},
     )
@@ -102,6 +105,7 @@ def test_jobs_run_from_a_missing_jobs_file_is_an_empty_scheduler(tmp_path: Path)
         notifier=RecordingNotifier(),
         clock=SystemClock(),
         boot_id=lambda: "boot-1",
+        process_start=PsStartTime().start_time,
         version="1",
         parent_env={},
     )
@@ -122,6 +126,7 @@ def test_invalid_jobs_file_at_startup_is_reported_to_the_owner(tmp_path: Path) -
         notifier=notifier,
         clock=SystemClock(),
         boot_id=lambda: "boot-1",
+        process_start=PsStartTime().start_time,
         version="1",
         parent_env={},
     )
@@ -154,6 +159,7 @@ def test_shutdown_kills_running_jobs_and_returns_promptly(tmp_path: Path) -> Non
         notifier=RecordingNotifier(),
         clock=SystemClock(),
         boot_id=lambda: "boot-1",
+        process_start=PsStartTime().start_time,
         version="1",
         parent_env={"PATH": "/usr/bin:/bin"},
     )
@@ -190,6 +196,7 @@ def test_start_kills_orphans_left_by_a_previous_process_and_reports_them(tmp_pat
         ),
         process_group_id=orphan,
         boot_id="boot-1",
+        leader_started=PsStartTime().start_time(orphan),
     )
     notifier = RecordingNotifier()
 
@@ -198,6 +205,7 @@ def test_start_kills_orphans_left_by_a_previous_process_and_reports_them(tmp_pat
         notifier=notifier,
         clock=SystemClock(),
         boot_id=lambda: "boot-1",
+        process_start=PsStartTime().start_time,
         version="1",
         parent_env={},
     )

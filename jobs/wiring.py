@@ -78,6 +78,7 @@ def start(
     clock: Clock,
     version: str,
     boot_id: Callable[[], str | None],
+    process_start: Callable[[int], str | None],
     parent_env: Mapping[str, str],
 ) -> RunningJobs:
     executor = ThreadPoolExecutor(max_workers=settings.max_workers, thread_name_prefix="jobs")
@@ -91,6 +92,7 @@ def start(
         state=SqliteStateStore(settings.db_path),
         process_groups=PosixProcessGroups(grace_seconds=TERMINATE_GRACE_SECONDS),
         boot_id=boot_id(),
+        process_start=process_start,
         runner=SubprocessCommandRunner(
             log_dir=settings.log_dir, clock=clock, parent_env=parent_env
         ),
