@@ -81,9 +81,9 @@ launchctl bootout gui/$(id -u)/com.larkbot.agent     # 停用；重新启用运�
    ```
 
    showcase 同理，把名字换成 `com.evalcases.github-showcase`
-3. 在飞书里 `/resume x-stats-refresh`，再 `/run x-stats-refresh` 一次，确认成功
+3. 在飞书里说“恢复 x-stats-refresh”，确认后再说“立即运行 x-stats-refresh”（或在任务列表卡片上点按钮），确认成功
 4. 观察 24 小时，看第二天的日报
-5. 回滚：飞书里 `/pause` 对应任务，把 plist 改回原名再启动：
+5. 回滚：飞书里说“暂停 x-stats-refresh”并确认，把 plist 改回原名再启动：
 
    ```bash
    mv ~/Library/LaunchAgents/com.evalcases.x-stats-refresh.plist.bak \
