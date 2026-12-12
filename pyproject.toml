@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.5.0"
+version = "0.6.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -147,7 +147,7 @@ module = [
 ignore_errors = true
 
 [tool.importlinter]
-root_packages = ["jobs", "shared"]
+root_packages = ["jobs", "shared", "plans"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -219,9 +219,15 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "jobs and shared stay independent of the rest of the bot"
+name = "plan records touch no infrastructure or jobs"
 type = "forbidden"
-source_modules = ["jobs", "shared"]
+source_modules = ["plans"]
+forbidden_modules = ["jobs", "sqlite3", "subprocess", "asyncio", "dotenv"]
+
+[[tool.importlinter.contracts]]
+name = "jobs, plans and shared stay independent of the rest of the bot"
+type = "forbidden"
+source_modules = ["jobs", "shared", "plans"]
 forbidden_modules = [
     "bot",
     "agent",
@@ -254,6 +260,11 @@ source_paths = [
     "jobs/cards.py",
     "jobs/interactive_cards.py",
     "shared/confirmation.py",
+    "plans/journal.py",
 ]
-pytest_add_cli_args_test_selection = ["tests/unit/jobs/", "tests/unit/shared/"]
-also_copy = ["jobs/", "shared/", "tests/", "config.py", "bot/", "pyproject.toml"]
+pytest_add_cli_args_test_selection = [
+    "tests/unit/jobs/",
+    "tests/unit/shared/",
+    "tests/unit/plans/",
+]
+also_copy = ["jobs/", "shared/", "plans/", "tests/", "config.py", "bot/", "pyproject.toml"]

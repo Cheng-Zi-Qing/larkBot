@@ -13,9 +13,16 @@ import agent
 import config
 import llm
 import logger as error_log
-from agent.planner import _persisted_plans, _plans_lock, clear_persisted_plan
+from agent.planner import (
+    _CONFIRM_REQUEST_MARKERS,
+    _persisted_plans,
+    _plans_lock,
+    clear_persisted_plan,
+)
 from bot import callbacks, commands
 from bot.transport import dedup_check, send_reply
+from plans import journal as plan_journal
+from plans.journal import PlanAnswer, TaskOutcome
 
 _CONFIRM_KEYWORDS = ("执行", "确认", "好的", "可以", "继续", "没问题", "ok", "yes", "go")
 _CANCEL_KEYWORDS = ("取消", "算了", "不要了", "不用了", "不做了", "重来", "cancel", "stop")
@@ -32,6 +39,7 @@ CJK_PATTERN = re.compile(r"[一-鿿぀-ヿ가-힯]")
 EMPTY_REPLY = "（模型返回为空，请重新描述你的问题）"
 PLAN_CANCELLED_REPLY = "⏹️ 已取消计划，你可以重新描述需求。"
 PLAN_ADJUSTED_REPLY = "📝 收到调整要求，重新执行。"
+PLAN_DOC_FOOTER = "📄 计划和结果已记入[执行记录]({url})"
 
 _INTENT_PROMPT = (
     "你是一个意图分类器。用户之前发了一条消息启动了任务，现在又发了新消息。\n"
@@ -180,13 +188,22 @@ def _report_running(incoming: _Incoming, active: _ChatTask) -> None:
     )
 
 
-def _cancel(incoming: _Incoming, active: _ChatTask) -> None:
+def _stop(incoming: _Incoming, active: _ChatTask) -> None:
     active.cancel_event.set()
+    journal = plan_journal.installed()
+    if journal is not None:
+        journal.task_finished(
+            incoming.chat_id, outcome=TaskOutcome.CANCELLED, detail=incoming.content
+        )
+
+
+def _cancel(incoming: _Incoming, active: _ChatTask) -> None:
+    _stop(incoming, active)
     send_reply(incoming.chat_id, f"⏹️ 已取消: {active.original_message[:TITLE_CHARS]}")
 
 
 def _supplement(incoming: _Incoming, active: _ChatTask) -> None:
-    active.cancel_event.set()
+    _stop(incoming, active)
     send_reply(
         incoming.chat_id,
         f"📝 收到补充，重新执行:\n原始: {active.original_message[:TITLE_CHARS]}\n"
@@ -201,7 +218,7 @@ def _replace(incoming: _Incoming, active: _ChatTask) -> None:
     if len(incoming.content.strip()) < short:
         _report_running(incoming, active)
         return
-    active.cancel_event.set()
+    _stop(incoming, active)
     send_reply(
         incoming.chat_id,
         f"⏹️ 已取消旧任务: {active.original_message[:TITLE_CHARS]}\n▶️ 开始新任务",
@@ -230,17 +247,26 @@ def _answer_plan(incoming: _Incoming) -> None:
         with _plans_lock:
             if incoming.chat_id in _persisted_plans:
                 _persisted_plans[incoming.chat_id]["confirmed"] = True
+        _record_answer(incoming.chat_id, PlanAnswer.CONFIRMED)
         _start(incoming, incoming.content, clear_history=False)
     elif any(keyword in lowered for keyword in _CANCEL_KEYWORDS):
+        _record_answer(incoming.chat_id, PlanAnswer.CANCELLED)
         clear_persisted_plan(incoming.chat_id)
         agent.history.pop(incoming.chat_id, None)
         send_reply(incoming.chat_id, PLAN_CANCELLED_REPLY)
     else:
+        _record_answer(incoming.chat_id, PlanAnswer.ADJUSTED)
         clear_persisted_plan(incoming.chat_id)
         original = _first_user_message(incoming.chat_id)
         merged = f"{original}\n\n[补充要求] {incoming.content}" if original else incoming.content
         send_reply(incoming.chat_id, PLAN_ADJUSTED_REPLY)
         _start(incoming, merged, clear_history=True)
+
+
+def _record_answer(chat_id: str, answer: PlanAnswer) -> None:
+    journal = plan_journal.installed()
+    if journal is not None:
+        journal.plan_answered(chat_id, answer)
 
 
 def _first_user_message(chat_id: str) -> object:
@@ -322,7 +348,7 @@ def _process_message(
             content,
             sender_id=sender_id,
             on_progress=callbacks.make_progress_cb(chat_id, cancel_event),
-            on_plan=callbacks.make_plan_cb(chat_id, cancel_event),
+            on_plan=_plan_callback(chat_id, content=content, cancel_event=cancel_event),
             cancel_event=cancel_event,
         )
     except Exception as error:
@@ -330,13 +356,45 @@ def _process_message(
             logger.info("bot.cancelled_error_dropped request_id=%s error=%s", request_id, error)
             return
         error_log.log_error(request_id, "bot", "AgentError", stderr=str(error))
-        send_reply(chat_id, _failure_reply(error))
+        failure = _failure_reply(error)
+        send_reply(chat_id, _recorded(chat_id, failure, outcome=TaskOutcome.FAILED))
         return
     if _was_cancelled(cancel_event):
         logger.info("bot.cancelled_reply_dropped request_id=%s", request_id)
         return
-    send_reply(
-        chat_id, _with_routing_hint(reply if reply and reply.strip() else EMPTY_REPLY, content)
+    answer = _with_routing_hint(reply if reply and reply.strip() else EMPTY_REPLY, content)
+    send_reply(chat_id, _recorded(chat_id, answer, outcome=TaskOutcome.DONE))
+
+
+def _plan_callback(
+    chat_id: str, *, content: str, cancel_event: threading.Event | None
+) -> Callable[..., None]:
+    show_plan = callbacks.make_plan_cb(chat_id, cancel_event)
+
+    def on_plan(steps: list[str], auto_confirmed: bool = False) -> None:
+        show_plan(steps, auto_confirmed)
+        journal = plan_journal.installed()
+        if journal is not None and not _was_cancelled(cancel_event):
+            journal.plan_proposed(
+                chat_id, request=content, steps=steps, auto_confirmed=auto_confirmed
+            )
+
+    return on_plan
+
+
+def _recorded(chat_id: str, reply: str, *, outcome: TaskOutcome) -> str:
+    journal = plan_journal.installed()
+    if journal is None or not journal.has_open_plan(chat_id):
+        return reply
+    if not _paused(chat_id, reply):
+        journal.task_finished(chat_id, outcome=outcome, detail=reply)
+    url = journal.link()
+    return f"{reply}\n\n{PLAN_DOC_FOOTER.format(url=url)}" if url else reply
+
+
+def _paused(chat_id: str, reply: str) -> bool:
+    return _plan_awaits_answer(chat_id) or any(
+        marker in reply for marker in _CONFIRM_REQUEST_MARKERS
     )
 
 
