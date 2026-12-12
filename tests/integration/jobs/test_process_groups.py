@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from pathlib import Path
 
 from jobs.process_groups import PosixProcessGroups
 
@@ -32,9 +33,12 @@ def test_a_running_group_is_terminated() -> None:
     assert group_exists(group_id) is False
 
 
-def test_a_group_that_ignores_sigterm_is_killed_after_the_grace_period() -> None:
-    group_id = spawn_in_new_group(SH, ["-c", "trap '' TERM; sleep 60"])
-    time.sleep(0.3)
+def test_a_group_that_ignores_sigterm_is_killed_after_the_grace_period(tmp_path: Path) -> None:
+    ready = tmp_path / "ready"
+    group_id = spawn_in_new_group(SH, ["-c", f"trap '' TERM; touch {ready}; sleep 60"])
+    deadline = time.monotonic() + 10
+    while not ready.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
     begun = time.monotonic()
 
     PosixProcessGroups(grace_seconds=0.5).terminate([group_id])
