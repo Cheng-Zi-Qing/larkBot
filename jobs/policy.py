@@ -1,27 +1,34 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from itertools import takewhile
 
+from jobs import cards
+from jobs.cards import Card
 from jobs.model import Alert, AlertKind, RunRecord, RunStatus
-from jobs.spec import JobSpec
+from jobs.spec import DEFAULT_TIMEZONE, JobSpec
 
 OVERLAP_ALERT_INTERVAL = timedelta(hours=1)
-FAILURE_REPORT_LINES = 30
-SUCCESS_REPORT_LINES = 15
+FAILURE_REPORT_LINES = cards.FAILURE_REPORT_LINES
+SUCCESS_REPORT_LINES = cards.SUCCESS_REPORT_LINES
 
 
 def decide_run_alerts(
-    run: RunRecord, *, previous: Sequence[RunRecord], job: JobSpec
+    run: RunRecord,
+    *,
+    previous: Sequence[RunRecord],
+    job: JobSpec,
+    timezone: str = DEFAULT_TIMEZONE,
 ) -> list[Alert]:
     if run.status is RunStatus.SKIPPED_OVERLAP:
-        return _overlap_alerts(run, previous=previous, job=job)
+        return _overlap_alerts(run, previous=previous, job=job, timezone=timezone)
     counted = [earlier for earlier in previous if _counts_toward_streak(earlier)]
     if run.is_failure:
-        return _failure_alerts(run, counted=counted, job=job)
+        return _failure_alerts(run, counted=counted, job=job, timezone=timezone)
     if run.status is RunStatus.OK:
-        return _success_alerts(run, counted=counted, job=job)
+        return _success_alerts(run, counted=counted, job=job, timezone=timezone)
     return []
 
 
@@ -31,6 +38,7 @@ def decide_stall_alert(
     last_success_at: datetime | None,
     stalled_since_alerted: bool,
     now: datetime,
+    timezone: str = DEFAULT_TIMEZONE,
 ) -> Alert | None:
     if job.expect_success_within is None or not job.enabled or last_success_at is None:
         return None
@@ -44,6 +52,9 @@ def decide_stall_alert(
             f"上次成功 {last_success_at.isoformat()}"
         ),
         idempotency_key=f"stall:{job.id}:{last_success_at.isoformat()}",
+        card_json=_serialize(
+            cards.stall_card(job=job, last_success_at=last_success_at, timezone=timezone)
+        ),
     )
 
 
@@ -63,6 +74,9 @@ def build_digest(
         job_id=None,
         text="\n".join(lines),
         idempotency_key=f"digest:{now.date().isoformat()}",
+        card_json=_serialize(
+            cards.digest_card(jobs, runs_24h=runs_24h, now=now, stalled_job_ids=stalled_job_ids)
+        ),
     )
 
 
@@ -74,6 +88,7 @@ def build_startup_notice(
     missed: Sequence[RunRecord],
     interrupted: Sequence[str] = (),
     restarts: int = 0,
+    timezone: str = DEFAULT_TIMEZONE,
 ) -> Alert:
     last_stop = f"上次退出 {last_stop_at.isoformat()}" if last_stop_at else "首次启动"
     lines = [f"larkBot 已启动，版本 {version}，{last_stop}"]
@@ -90,6 +105,16 @@ def build_startup_notice(
         job_id=None,
         text="\n".join(lines),
         idempotency_key=f"startup:{started_at.isoformat()}",
+        card_json=_serialize(
+            cards.startup_card(
+                version=version,
+                last_stop_at=last_stop_at,
+                missed=missed,
+                interrupted=interrupted,
+                restarts=restarts,
+                timezone=timezone,
+            )
+        ),
     )
 
 
@@ -97,7 +122,9 @@ def _counts_toward_streak(run: RunRecord) -> bool:
     return run.status is RunStatus.OK or run.is_failure
 
 
-def _overlap_alerts(run: RunRecord, *, previous: Sequence[RunRecord], job: JobSpec) -> list[Alert]:
+def _overlap_alerts(
+    run: RunRecord, *, previous: Sequence[RunRecord], job: JobSpec, timezone: str
+) -> list[Alert]:
     last_overlap = next((r for r in previous if r.status is RunStatus.SKIPPED_OVERLAP), None)
     if last_overlap and run.started_at - last_overlap.started_at < OVERLAP_ALERT_INTERVAL:
         return []
@@ -105,41 +132,66 @@ def _overlap_alerts(run: RunRecord, *, previous: Sequence[RunRecord], job: JobSp
         _run_alert(
             AlertKind.OVERLAP,
             run,
-            f"{job.name} 上一次还没跑完，本次触发已跳过（run_id={run.run_id}）",
+            text=f"{job.name} 上一次还没跑完，本次触发已跳过（run_id={run.run_id}）",
+            card=cards.overlap_card(job=job, run=run, timezone=timezone),
         )
     ]
 
 
-def _failure_alerts(run: RunRecord, *, counted: Sequence[RunRecord], job: JobSpec) -> list[Alert]:
+def _failure_alerts(
+    run: RunRecord, *, counted: Sequence[RunRecord], job: JobSpec, timezone: str
+) -> list[Alert]:
     streak = len(list(takewhile(lambda earlier: earlier.is_failure, counted))) + 1
     if not job.notify.on_failure:
         return []
+    card = cards.failure_card(job=job, run=run, streak=streak, timezone=timezone)
     if streak == 1:
-        return [_run_alert(AlertKind.FAILURE, run, _failure_text(run, job))]
+        return [_run_alert(AlertKind.FAILURE, run, text=_failure_text(run, job), card=card)]
     if (streak - 1) % job.notify.repeat_every == 0:
         text = f"{_failure_text(run, job)}\n已连续失败 {streak} 次"
-        return [_run_alert(AlertKind.REPEAT_FAILURE, run, text)]
+        return [_run_alert(AlertKind.REPEAT_FAILURE, run, text=text, card=card)]
     return []
 
 
-def _success_alerts(run: RunRecord, *, counted: Sequence[RunRecord], job: JobSpec) -> list[Alert]:
+def _success_alerts(
+    run: RunRecord, *, counted: Sequence[RunRecord], job: JobSpec, timezone: str
+) -> list[Alert]:
     alerts: list[Alert] = []
     failures = list(takewhile(lambda earlier: earlier.is_failure, counted))
     if failures and job.notify.on_recovery:
         downtime = run.finished_at - failures[-1].started_at
-        alerts.append(_run_alert(AlertKind.RECOVERY, run, f"已恢复：{job.name} 中断了 {downtime}"))
+        alerts.append(
+            _run_alert(
+                AlertKind.RECOVERY,
+                run,
+                text=f"已恢复：{job.name} 中断了 {downtime}",
+                card=cards.recovery_card(job=job, run=run, downtime=downtime, timezone=timezone),
+            )
+        )
     if job.notify.on_success:
-        alerts.append(_run_alert(AlertKind.SUCCESS_REPORT, run, _success_text(run, job)))
+        alerts.append(
+            _run_alert(
+                AlertKind.SUCCESS_REPORT,
+                run,
+                text=_success_text(run, job),
+                card=cards.success_card(job=job, run=run, timezone=timezone),
+            )
+        )
     return alerts
 
 
-def _run_alert(kind: AlertKind, run: RunRecord, text: str) -> Alert:
+def _run_alert(kind: AlertKind, run: RunRecord, *, text: str, card: Card) -> Alert:
     return Alert(
         kind=kind,
         job_id=run.job_id,
         text=text,
         idempotency_key=f"job:{run.run_id}:{kind.value}",
+        card_json=_serialize(card),
     )
+
+
+def _serialize(card: Card) -> str:
+    return json.dumps(card, ensure_ascii=False)
 
 
 def _failure_text(run: RunRecord, job: JobSpec) -> str:

@@ -5,7 +5,13 @@ import sys
 from pathlib import Path
 
 MUTANTS_DIR = Path("mutants")
-MODULES = ("jobs/policy.py", "jobs/schedule.py", "jobs/spec.py", "jobs/service.py")
+MODULES = (
+    "jobs/policy.py",
+    "jobs/schedule.py",
+    "jobs/spec.py",
+    "jobs/service.py",
+    "jobs/cards.py",
+)
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0
 
