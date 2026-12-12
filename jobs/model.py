@@ -17,6 +17,7 @@ class RunStatus(StrEnum):
     MISSED = "missed"
     CRASHED = "crashed"
     RUNNING = "running"
+    INTERRUPTED = "interrupted"
 
 
 class RunTrigger(StrEnum):

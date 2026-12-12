@@ -109,7 +109,7 @@ jobs:
 - **错过的触发**（进程重启、机器睡眠）：在 `misfire_grace`（默认 10m）以内补跑一次，多次错过也只补一次；超出宽限时间的不补，记 `missed`，交给 `expect_success_within` 去兜底
 - **并发**：任务用独立的线程池（`JOBS_MAX_WORKERS`，默认 4），和对话的线程池分开
 - **输出**：数据库里只留最后 64KB，完整日志写到 `data/job-logs/<job_id>/<run_id>.log`，保留 30 天
-- **运行记录表** `job_runs`：run_id、job_id、scheduled_at、started_at、finished_at、status（ok / failed / timeout / skipped_overlap / missed / crashed）、exit_code、output_tail、trigger（schedule / manual / catchup）
+- **运行记录表** `job_runs`：run_id、job_id、scheduled_at、started_at、finished_at、status（ok / failed / timeout / skipped_overlap / missed / crashed / interrupted，运行中的行是 running）。interrupted 表示 larkBot 重启或退出时被中断：它既不算失败也不算成功，不打断连续失败计数、exit_code、output_tail、trigger（schedule / manual / catchup）
 - **agent 任务**：用独立的会话（`job:<id>`），不碰你的对话历史和记忆；轮数上限单独配置。默认只开放只读工具，因为无人值守时没人能确认写操作。如果任务确实需要写，比如"每周一把周报写进飞书文档"，要在 YAML 里用 `allow_write` 明确列出允许的操作，而且只能是不会破坏已有内容的写法：新建文档、在文档末尾追加、往表格追加行。整篇覆盖、删除、发消息、发邮件在无人值守时一律禁止。`allow_write` 也属于第 6 节说的需要确认码的改动
 
 ## 5. 提醒规则（`jobs/policy.py`，纯函数，有性质测试）

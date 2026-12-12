@@ -376,3 +376,47 @@ def test_startup_notice_lists_interrupted_runs_and_counts_suppressed_restarts() 
         "退出或重启时中断的任务：\n- job-a (run-1)\n"
         "期间重启 3 次"
     )
+
+
+def test_interrupted_runs_do_not_break_or_extend_a_failure_streak() -> None:
+    history = history_newest_first(
+        [RunStatus.FAILED, RunStatus.INTERRUPTED, RunStatus.FAILED, RunStatus.INTERRUPTED]
+    )
+    run = next_run(history, RunStatus.FAILED)
+
+    [alert] = decide_run_alerts(run, previous=history, job=build_job(notify={"repeat_every": 2}))
+
+    assert alert.kind is AlertKind.REPEAT_FAILURE
+    assert "已连续失败 3 次" in alert.text
+
+
+def test_an_interrupted_run_is_neither_a_failure_nor_a_success() -> None:
+    run = build_run(status=RunStatus.INTERRUPTED)
+
+    assert run.is_failure is False
+    assert decide_run_alerts(run, previous=[], job=build_job(notify={"on_success": True})) == []
+
+
+@given(
+    statuses=st.lists(st.sampled_from([RunStatus.OK, *FAILURES]), max_size=10),
+    interrupted_after=st.sets(st.integers(min_value=0, max_value=9), max_size=10),
+    last=st.sampled_from([RunStatus.OK, *FAILURES]),
+)
+def test_interrupted_runs_never_change_the_alerts_for_a_run(
+    statuses: list[RunStatus], interrupted_after: set[int], last: RunStatus
+) -> None:
+    job = build_job(notify={"on_success": True, "repeat_every": 2})
+    plain = history_newest_first(statuses)
+    interrupted = [
+        build_run_at(
+            T0 + HOUR * index + HOUR / 2, run_id=f"int-{index}", status=RunStatus.INTERRUPTED
+        )
+        for index in interrupted_after
+        if index < len(statuses)
+    ]
+    mixed = sorted([*plain, *interrupted], key=lambda run: run.started_at, reverse=True)
+    run = next_run(plain, last)
+
+    assert decide_run_alerts(run, previous=mixed, job=job) == decide_run_alerts(
+        run, previous=plain, job=job
+    )

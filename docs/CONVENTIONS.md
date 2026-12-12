@@ -144,6 +144,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `RunRecord` 的时间带时区，`finished_at ≥ started_at`，`output_tail ≤ 64KB` | `jobs.model.RunRecord.__post_init__`，违反抛 `InvariantError` | `test_a_run_record_exists_only_when_its_invariants_hold` |
 | 成功的运行不会产生 `failure` 或 `repeat_failure` 提醒 | `jobs.policy.decide_run_alerts` | `test_a_successful_run_never_raises_a_failure_alert` |
 | N 次连续失败产生的提醒数等于 `1 + (N-1)//repeat_every` | `jobs.policy.decide_run_alerts` | `test_failure_alert_count_follows_the_repeat_schedule` |
+| `interrupted`、`skipped_overlap`、`missed` 的运行不计入连续失败，也不算成功：在历史任意位置插入它们不改变 `decide_run_alerts` 的结果 | `jobs.policy`（只统计 ok 和失败状态） | `test_interrupted_runs_never_change_the_alerts_for_a_run` |
 | 同一历史里所有提醒的幂等键两两不同 | `jobs.policy`（键 `job:<run_id>:<kind>`） | `test_idempotency_keys_are_unique_across_a_history` |
 | `next_fire` 的结果严格晚于 `after`、带时区，连续调用单调递增 | `jobs.schedule.next_fire` | `test_cron_next_fire_is_strictly_later_and_timezone_aware`、`test_cron_fire_times_keep_advancing`、`test_interval_next_fire_is_strictly_later` |
 | 同一任务不重叠运行，含排队中的（重叠记 `skipped_overlap`） | `jobs.service.try_claim`（提交时占位，运行结束释放） + `jobs.loop` | `test_a_fire_that_is_still_queued_blocks_the_next_fire_of_the_same_job`（示例测试） |
@@ -161,7 +162,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 - `shell:` 用 `/bin/zsh -c` 执行，会加载 `~/.zshenv`。这是有意保留的，和原来的 launchd 任务行为一致；`command:` 不经过 shell，不加载
 - 状态（上次摘要日、已发停摆提醒、启动通知时间、重启次数、心跳）存在 `jobs.db` 的 `job_state` 表。启动通知 30 分钟内最多一条，期间的重启计数后并入下一条；"上次退出"取自心跳（每分钟写一次）
 - 停摆计时从循环第一次看到任务处于启用状态开始算：重启或 `/resume` 都会重新计时，所以只会推迟停摆提醒，不会凭空产生
-- `running` 行记录进程组 id 和开机标识（`sysctl -n kern.boottime`，启动时读一次）。启动恢复时只有开机标识与当前相同才向进程组发信号；机器重启过（标识不同）、旧行没有标识、或读不到当前标识时，只把这行标成 crashed，绝不发信号，避免误杀复用了进程组 id 的无关进程
+- `running` 行记录进程组 id 和开机标识（`sysctl -n kern.boottime`，启动时读一次）。启动恢复时（被中断的运行记为 `interrupted`）只有开机标识与当前相同才向进程组发信号；机器重启过（标识不同）、旧行没有标识、或读不到当前标识时，只把这行标成 interrupted，绝不发信号，避免误杀复用了进程组 id 的无关进程
 
 ## 例外记录
 

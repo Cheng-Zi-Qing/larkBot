@@ -701,7 +701,7 @@ def test_runs_killed_by_shutdown_are_saved_as_interrupted_without_alerts() -> No
     run_ok(harness)
 
     [run] = harness.history.runs
-    assert run.status is RunStatus.CRASHED
+    assert run.status is RunStatus.INTERRUPTED
     assert run.output_tail.startswith("larkBot 退出时中断")
     assert harness.groups.terminated == [5001]
     assert harness.notifier.sent == []
@@ -735,7 +735,7 @@ def leave_orphan(
     )
 
 
-def test_recovery_kills_leftover_process_groups_and_marks_the_runs_crashed() -> None:
+def test_recovery_kills_leftover_process_groups_and_marks_the_runs_interrupted() -> None:
     harness = build_harness(now=T0 + HOUR)
     leave_orphan(harness)
 
@@ -743,7 +743,7 @@ def test_recovery_kills_leftover_process_groups_and_marks_the_runs_crashed() -> 
 
     assert harness.groups.terminated == [777]
     [run] = harness.history.runs
-    assert run.status is RunStatus.CRASHED
+    assert run.status is RunStatus.INTERRUPTED
     assert run.output_tail.startswith("larkBot 重启时中断")
     assert "partial output" in run.output_tail
     assert run.scheduled_at == T0
@@ -884,7 +884,7 @@ def test_recovery_after_a_machine_reboot_marks_the_run_without_signalling_anythi
 
     assert harness.groups.terminated == []
     [run] = harness.history.runs
-    assert run.status is RunStatus.CRASHED
+    assert run.status is RunStatus.INTERRUPTED
     assert run.output_tail.startswith("larkBot 重启时中断（机器已重启）")
 
 
@@ -905,3 +905,17 @@ def test_nothing_is_signalled_when_the_current_boot_id_is_unknown() -> None:
     harness.service.recover_interrupted()
 
     assert harness.groups.terminated == []
+
+
+def test_an_interrupted_run_does_not_silence_the_next_real_failure() -> None:
+    harness = build_harness()
+    harness.runner.during_run = harness.service.interrupt_running
+    run_ok(harness)
+    harness.runner.during_run = lambda: None
+    harness.service.recover_interrupted()
+    harness.runner.queue(RunStatus.FAILED)
+    harness.clock.advance(HOUR)
+
+    run_ok(harness)
+
+    assert harness.kinds() == [AlertKind.FAILURE]

@@ -166,7 +166,7 @@ def test_shutdown_kills_running_jobs_and_returns_promptly(tmp_path: Path) -> Non
 
     assert time.monotonic() - begun < 8
     [run] = observer.recent("sleeper", limit=5)
-    assert run.status is RunStatus.CRASHED
+    assert run.status is RunStatus.INTERRUPTED
     assert run.output_tail.startswith("larkBot 退出时中断")
     assert observer.running_runs() == []
 
@@ -205,7 +205,7 @@ def test_start_kills_orphans_left_by_a_previous_process_and_reports_them(tmp_pat
 
     assert wait_until(lambda: _group_gone(orphan), seconds=5)
     [run] = SqliteRunHistory(settings.db_path).recent("say-hello", limit=5)
-    assert run.status is RunStatus.CRASHED
+    assert run.status is RunStatus.INTERRUPTED
     assert run.output_tail.startswith("larkBot 重启时中断")
     startup = next(alert for alert in notifier.sent if alert.kind is AlertKind.STARTUP)
     assert "say-hello (orphan-run)" in startup.text

@@ -411,7 +411,7 @@ class JobsService:
         self._history.save(
             replace(
                 run,
-                status=RunStatus.CRASHED,
+                status=RunStatus.INTERRUPTED,
                 exit_code=None,
                 finished_at=max(self._clock.now(), run.started_at),
                 output_tail=f"{marker}\n{kept}",
