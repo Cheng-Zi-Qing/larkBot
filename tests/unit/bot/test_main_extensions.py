@@ -42,7 +42,8 @@ def test_startup_registers_custom_tools_after_the_builtin_ones(quiet_main: Path)
     (quiet_main / "wrapper.py").write_text(
         "import tools\n"
         "tools.register(tools.ToolDef(name='wrapped', description='d', identity='',"
-        " claude_schema={'name': 'wrapped'}))\n",
+        " claude_schema={'name': 'wrapped', 'description': 'd',"
+        " 'input_schema': {'type': 'object'}}))\n",
         encoding="utf-8",
     )
 

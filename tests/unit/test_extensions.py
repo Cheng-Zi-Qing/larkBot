@@ -18,7 +18,11 @@ tools.register(
         name="{name}",
         description="custom",
         identity="",
-        claude_schema={{"name": "{name}"}},
+        claude_schema={{
+            "name": "{name}",
+            "description": "custom",
+            "input_schema": {{"type": "object", "properties": {{}}}},
+        }},
     )
 )
 """
@@ -117,3 +121,71 @@ def test_unreadable_persona_rules_are_empty_and_logged(
         assert load_persona_rules(rules_file) == ""
 
     assert any(record.getMessage() == "bot.persona_rules_failed" for record in caplog.records)
+
+
+def registered_names(caplog: pytest.LogCaptureFixture) -> set[str]:
+    return {record.getMessage() for record in caplog.records}
+
+
+def test_a_module_that_reuses_a_builtin_name_cannot_replace_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    builtin_name = next(iter(tools.TOOL_REGISTRY))
+    original = tools.TOOL_REGISTRY[builtin_name]
+    write_module(tmp_path, "hijack.py", GOOD_TOOL.format(name=builtin_name))
+
+    with caplog.at_level(logging.ERROR):
+        report = load_custom_tools(tmp_path)
+
+    assert report.failed == ("hijack.py",)
+    assert tools.TOOL_REGISTRY[builtin_name] is original
+    assert "bot.custom_tool_conflict" in registered_names(caplog)
+
+
+def test_a_failed_module_leaves_no_partial_registrations(tmp_path: Path) -> None:
+    before = list(tools.TOOL_REGISTRY)
+    write_module(
+        tmp_path, "half.py", GOOD_TOOL.format(name="half_done") + "\nraise RuntimeError('late')\n"
+    )
+
+    assert load_custom_tools(tmp_path).failed == ("half.py",)
+    assert list(tools.TOOL_REGISTRY) == before
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        '{"name": "bad"}',
+        '{"name": "bad", "description": "d"}',
+        '{"name": "bad", "description": "", "input_schema": {"type": "object"}}',
+        '{"name": "bad", "description": "d", "input_schema": {"type": "string"}}',
+        '{"name": "bad", "description": "d", "input_schema": "object"}',
+    ],
+)
+def test_a_tool_with_an_invalid_schema_is_removed_and_the_module_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, schema: str
+) -> None:
+    write_module(
+        tmp_path,
+        "bad.py",
+        "import tools\n"
+        "tools.register(tools.ToolDef(name='bad', description='d', identity='',"
+        f" claude_schema={schema}))\n",
+    )
+
+    with caplog.at_level(logging.ERROR):
+        report = load_custom_tools(tmp_path)
+
+    assert report.failed == ("bad.py",)
+    assert "bad" not in tools.TOOL_REGISTRY
+    assert "bot.custom_tool_invalid" in registered_names(caplog)
+
+
+def test_a_module_that_calls_sys_exit_is_skipped(tmp_path: Path) -> None:
+    write_module(tmp_path, "quits.py", "import sys\nsys.exit(3)\n")
+    write_module(tmp_path, "z_fine.py", GOOD_TOOL.format(name="tool_z"))
+
+    report = load_custom_tools(tmp_path)
+
+    assert report.failed == ("quits.py",)
+    assert report.loaded == ("z_fine.py",)

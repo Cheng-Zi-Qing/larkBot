@@ -94,6 +94,8 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.healthcheck_failed` | 向 `HEALTHCHECK_URL` 的 ping 失败或超时（10 秒），只记日志，不影响调度 |
 | `bot.shutdown_step_failed` | 退出时某一步（停任务、关线程池、停 consumer）抛了异常；其余步骤照常执行，最后重新抛出第一个异常 |
 | `bot.custom_tool_failed` | `tools_custom/` 里的某个模块加载失败，已跳过，bot 照常启动（带 `module_file`） |
+| `bot.custom_tool_conflict` | 自定义模块注册了和已有工具同名的工具；内置工具保持原样，整个模块按失败处理（回滚它注册的全部工具） |
+| `bot.custom_tool_invalid` | 自定义工具的 schema 缺 name、description，或 input_schema 不是 `type: object`；整个模块按失败处理 |
 | `bot.persona_rules_failed` | `PERSONA_RULES_FILE` 存在但读不出来，按没有处理 |
 
 ## 错误码
