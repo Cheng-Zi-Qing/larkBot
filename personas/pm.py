@@ -59,6 +59,8 @@ PERSONA = PersonaDef(
         "头部客户",
     ],
     upstream=["analyst"],
-    downstream=["ops"],
+    downstream=[],
     workflows=["competitive_analysis", "battlecard", "prd", "beachhead", "pricing", "gtm"],
+    aliases=["产品经理", "产品", "pm"],
+    tool_categories=frozenset({"read", "write", "organize", "research"}),
 )

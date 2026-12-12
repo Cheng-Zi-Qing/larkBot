@@ -15,6 +15,8 @@ class PersonaDef:
     upstream: list[str] = field(default_factory=list)
     downstream: list[str] = field(default_factory=list)
     workflows: list[str] = field(default_factory=list)
+    aliases: list[str] = field(default_factory=list)
+    tool_categories: frozenset[str] | None = None
 
 
 BASE_RULES = (
@@ -35,10 +37,11 @@ BASE_RULES = (
     "绝对不要用纯文本 URL 或错误的链接语法。"
     "\n\n[跨角色协作] "
     "静默借用：跨角色需求时静默调用其他角色框架，不标注来源。"
-    "深度阈值路由：遇 PESTLE/竞品矩阵/RICE 等深度框架化分析需求时，建议用户切换到对应角色。"
-    "上下游链路：analyst → pm → ops。"
+    "深度阈值路由：遇 PESTLE/竞品矩阵/RICE 等深度框架化分析需求时，"
+    "建议用户说「切换到」加角色名来换角色，不要让用户输入斜杠命令。"
+    "上下游链路：analyst → pm。"
     "\n\n[信息新鲜度] "
-    "对已有分析结果按类型评估时效：market=7天, competitive/battlecard=14天, prd=∞, ops类=14天。"
+    "对已有分析结果按类型评估时效：market=7天, competitive/battlecard=14天, prd=∞。"
     "过期时提示用户是否重新生成。"
     "\n\n[文档输出] "
     "交付物直接通过 create_doc 写入飞书文档，不存本地目录。"

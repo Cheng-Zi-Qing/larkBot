@@ -17,7 +17,7 @@ PERSONA = PersonaDef(
         "\n- 用户说「验证 #1 #3」→ 只验证指定条目"
         "\n- 用户说「验证 全部」→ 逐条验证所有🔴🟠项"
         "\n\n## 输入方式"
-        "\n用户通过 /assis-r 发送：飞书链接(read_doc读取) / 文档标题(search_docs查找) / 直接粘贴文本。"
+        "\n用户发送：飞书链接(read_doc读取) / 文档标题(search_docs查找) / 直接粘贴文本。"
         "\n\n## 三维度审查"
         "\n**[事实]** 数据对不对？— 来源可追溯、时效(<6月)、口径一致、交叉验证、推测是否标注"
         "\n**[推理]** 推得出来吗？— 因果vs相关、以偏概全、幸存者偏差、假二选一、确认偏误、锚定"
@@ -68,7 +68,9 @@ PERSONA = PersonaDef(
         "这份报告",
         "帮我挑毛病",
     ],
-    upstream=["analyst", "pm", "ops"],
+    upstream=["analyst", "pm"],
     downstream=[],
     workflows=["report_review", "review_verify"],
+    aliases=["审稿人", "严苛审稿人", "审稿", "审核", "审核员"],
+    tool_categories=frozenset({"read", "write", "research"}),
 )

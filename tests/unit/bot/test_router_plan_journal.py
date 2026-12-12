@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import config
+import personas
 from agent.history import history
 from agent.planner import _persisted_plans, _plans_lock
 from bot import callbacks, router, transport
@@ -22,7 +23,7 @@ OWNER = "ou_owner"
 def clean_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(config, "OWNER_OPEN_ID", OWNER)
     monkeypatch.setattr(callbacks, "send_reply", MagicMock())
-    monkeypatch.setattr(config, "detect_persona_routing", lambda content: None)
+    monkeypatch.setattr(personas, "routing_suggestion", lambda content: None)
     with transport._seen_lock:
         transport._seen_messages.clear()
     with router._tasks_lock:

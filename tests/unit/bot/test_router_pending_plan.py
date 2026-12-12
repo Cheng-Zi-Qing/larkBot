@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import config
+import personas
 from agent.history import history
 from agent.planner import _persisted_plans, _plans_lock
 from bot import router, transport
@@ -98,8 +99,7 @@ def test_a_stranger_is_rejected_before_anything_happens() -> None:
 
 
 def test_the_routing_hint_is_appended_to_the_reply(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(config, "detect_persona_routing", lambda content: "pm")
-    monkeypatch.setitem(config.PERSONAS, "pm", {"name": "产品经理"})
+    monkeypatch.setattr(personas, "routing_suggestion", lambda content: personas.get("pm"))
     reply = MagicMock()
 
     with patch("agent.run", return_value="答复"), patch.object(router, "send_reply", reply):

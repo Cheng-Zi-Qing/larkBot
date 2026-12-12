@@ -115,6 +115,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.message_received` | router 把一条消息交给 agent（request_id、sender_id、内容前 80 字） |
 | `bot.duplicate_skipped`、`bot.duplicate_content_skipped` | 重复投递的消息，或和正在执行的任务内容相同的消息，已跳过 |
 | `bot.intent_classified` | 有任务在执行时，新消息的意图分类结果 |
+| `bot.persona_switched` | 你说「切换到某角色」后切换了角色（request_id、角色 key） |
 | `bot.cancelled_reply_dropped`、`bot.cancelled_error_dropped` | 任务已被取消，丢弃它的回复或异常 |
 | `bot.plan_doc_failed` | 写执行计划文档失败（带错误码 `plan_doc.*`）；只记日志，任务照常执行，下一条记录会重试建文档 |
 | `bot.event_parse_failed` | 消息 consumer 输出了一行不是 JSON 的内容，已跳过 |

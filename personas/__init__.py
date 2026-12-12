@@ -7,10 +7,74 @@ from typing import Optional
 import config
 from extensions import load_persona_rules
 
-from . import analyst, assistant, ops, pm, reviewer
+from . import analyst, assistant, pm, reviewer
 from .base import BASE_RULES, PersonaDef
 
+DEFAULT_KEY = "assistant"
+SWITCH_PREFIXES = ("切换到", "切换成", "切换为", "切到", "换成", "换到", "改成", "改用", "转到")
+SWITCH_SUFFIXES = ("吧", "角色", "模式")
+SWITCH_SEPARATORS = "，,。：:；;\n"
+SWITCH_TRAILING = "。！! "
+
 _REGISTRY: dict[str, PersonaDef] = {}
+
+
+class _Current:
+    key: str = DEFAULT_KEY
+
+
+def current() -> str:
+    return _Current.key
+
+
+def current_persona() -> PersonaDef:
+    return _REGISTRY.get(_Current.key) or _REGISTRY[DEFAULT_KEY]
+
+
+def switch(key: str) -> PersonaDef | None:
+    persona = _REGISTRY.get(key)
+    if persona is not None:
+        _Current.key = key
+    return persona
+
+
+def find(name: str) -> PersonaDef | None:
+    wanted = name.strip().lower()
+    for persona in _REGISTRY.values():
+        if wanted in (
+            persona.key,
+            persona.name.lower(),
+            *(alias.lower() for alias in persona.aliases),
+        ):
+            return persona
+    return None
+
+
+def parse_switch_request(message: str) -> tuple[PersonaDef, str] | None:
+    text = message.strip()
+    prefix = next((p for p in SWITCH_PREFIXES if text.startswith(p)), None)
+    if prefix is None:
+        return None
+    rest = text[len(prefix) :].strip().strip("「」“”\"'")
+    cut = next((i for i, ch in enumerate(rest) if ch in SWITCH_SEPARATORS), len(rest))
+    target, remainder = rest[:cut], rest[cut:].strip(SWITCH_SEPARATORS)
+    target = target.strip("「」“”\"'").rstrip(SWITCH_TRAILING)
+    for suffix in SWITCH_SUFFIXES:
+        target = target.strip().removesuffix(suffix)
+    target = target.strip().strip("「」“”\"'")
+    persona = find(target)
+    if persona is None:
+        return None
+    return persona, remainder
+
+
+def system_prompt(workflow_context: str = "") -> str:
+    return build_system_prompt(_Current.key, workflow_context)
+
+
+def routing_suggestion(user_message: str) -> PersonaDef | None:
+    key = detect_routing(user_message, _Current.key)
+    return _REGISTRY.get(key) if key else None
 
 
 def register(persona: PersonaDef):
@@ -73,5 +137,4 @@ def detect_routing(user_message: str, current_key: str) -> Optional[str]:
 register(assistant.PERSONA)
 register(analyst.PERSONA)
 register(pm.PERSONA)
-register(ops.PERSONA)
 register(reviewer.PERSONA)

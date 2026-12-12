@@ -18,6 +18,7 @@ import config
 config.validate()
 
 import agent
+import personas
 import workflows
 
 # ---------------------------------------------------------------------------
@@ -36,8 +37,6 @@ TEST_CASES = [
         "竞品分析（pm 多步）",
     ),
     ("pm", "帮我写一份 PRD，做一个内部知识库搜索工具", "prd", "PRD 生成（pm 复杂任务）"),
-    ("ops", "帮我做一个内容策划方案，主题是 AI 编程工具", "content_plan", "内容策划（ops）"),
-    ("ops", "我们产品刚上线，帮我设计一个冷启动获客方案", "growth_plan", "增长方案（ops）"),
     ("assistant", "你好", None, "简单问答（无工作流匹配）"),
     ("analyst", "帮我查一下最近 AI 领域有哪些融资", None, "模糊匹配测试"),
 ]
@@ -79,7 +78,7 @@ def test_workflow_match_only():
     passed = 0
     failed = 0
     for i, (persona, msg, expected_wf, desc) in enumerate(TEST_CASES, 1):
-        config.set_persona(persona)
+        personas.switch(persona)
         wf = workflows.match(msg, persona)
         wf_id = wf.id if wf else None
         ok = wf_id == expected_wf
@@ -96,12 +95,12 @@ def test_workflow_match_only():
     routing_tests = [
         ("帮我做市场规模测算", "analyst"),
         ("写个竞品分析", "pm"),
-        ("设计一个获客方案", "ops"),
         ("今天天气怎么样", None),
     ]
     for msg, expected in routing_tests:
-        config.set_persona("assistant")
-        result = config.detect_persona_routing(msg)
+        personas.switch("assistant")
+        suggested = personas.routing_suggestion(msg)
+        result = suggested.key if suggested else None
         ok = result == expected
         status = "✓" if ok else "✗"
         print(f'  {status} "{msg}" → {result} (期望: {expected})')
@@ -116,11 +115,11 @@ def test_workflow_match_only():
 
 def run_single_case(persona: str, message: str, desc: str):
     """Run a single test case with full agent loop."""
-    config.set_persona(persona)
+    personas.switch(persona)
     wf = workflows.match(message, persona)
 
     print(f"\n{'─' * 60}")
-    print(f"  角色: {persona} ({config.PERSONAS[persona]['name']})")
+    print(f"  角色: {persona} ({personas.get(persona).name})")
     print(f"  消息: {message}")
     print(f"  工作流: {wf.name if wf else '(无匹配)'}")
     print(f"  描述: {desc}")
@@ -179,7 +178,7 @@ def main():
     # Custom message
     if args and not args[0].startswith("--"):
         message = " ".join(args)
-        persona = config.get_persona()
+        persona = personas.current()
         run_single_case(persona, message, "自定义消息")
         return
 
@@ -223,7 +222,7 @@ def main():
                     print(f"  范围: 1-{len(TEST_CASES)}")
             except ValueError:
                 # Treat as custom message
-                run_single_case(config.get_persona(), choice, "自定义消息")
+                run_single_case(personas.current(), choice, "自定义消息")
 
 
 if __name__ == "__main__":

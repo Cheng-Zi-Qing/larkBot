@@ -52,7 +52,7 @@ uv run python -m scripts.agent_smoke --dry
 
 ### Case 4: 市场分析（需先切换角色）
 ```
-/analyst
+切换到市场分析师
 帮我分析一下 AI Agent 市场
 ```
 **预期**:
@@ -62,7 +62,7 @@ uv run python -m scripts.agent_smoke --dry
 
 ### Case 5: 竞品分析（pm）
 ```
-/pm
+切换到产品经理
 帮我做一份竞品分析，对比 Notion AI 和 Cursor
 ```
 **预期**: Battlecard 格式输出，含功能矩阵
@@ -73,25 +73,12 @@ uv run python -m scripts.agent_smoke --dry
 ```
 **预期**: 8 节 PRD 格式，RICE 排序
 
-### Case 7: 内容策划（ops）
-```
-/ops
-帮我做一个内容策划方案，主题是 AI 编程工具
-```
-**预期**: AIDA 框架 + 4 周选题日历
-
-### Case 8: 增长方案（ops）
-```
-我们产品刚上线，帮我设计一个冷启动获客方案
-```
-**预期**: ICP + Bull's Eye 渠道 + First 100 Customers
-
 ### Case 9: 跨角色路由提示
 ```
-/assistant
+切换到管家
 帮我做一下市场规模测算
 ```
-**预期**: 回复末尾出现 `💡 这类问题切换到 /analyst（市场分析师）可能效果更好`
+**预期**: 回复末尾出现 `💡 这类问题交给「市场分析师」可能更好，说「切换到市场分析师」就行`
 
 ### Case 10: 飞书链接读取
 ```
@@ -115,7 +102,7 @@ uv run python -m scripts.agent_smoke --dry
 | System Prompt | 含 persona + frameworks + workflow | □ |
 | 进度消息 | 💭 + 📎 正确显示，3 秒节流 | □ |
 | 执行计划 | 📋 在多步任务前展示 | □ |
-| 角色切换 | `/pm` `/analyst` `/ops` 生效 | □ |
+| 角色切换 | 说「切换到产品经理」「换成审稿人」生效；`/assis-o` 回复没有这个角色 | □ |
 | 路由提示 | 跨域问题提示切换 | □ |
 | 熔断器 | 工具连续失败后提示换方式 | □ |
 | 记忆 | recall_memory 搜索正常 | □ |
