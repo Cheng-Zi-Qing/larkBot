@@ -13,6 +13,7 @@ import bot.router
 import config
 import hooks
 from bot.lifecycle import run_all
+from tests.fakes.consumer import lines_then_sigterm
 
 main: Callable[[], None] = bot.main
 
@@ -46,7 +47,9 @@ class Recorder:
         monkeypatch.setattr(bot.jobs_runtime, "install_sigterm_handler", lambda: None)
         monkeypatch.setattr(bot.jobs_runtime, "start_jobs_runtime", self.start_jobs(jobs_fail))
         monkeypatch.setattr(
-            bot.consumer, "start_event_consumer", lambda: SimpleNamespace(stdout=iter(()))
+            bot.consumer,
+            "start_event_consumer",
+            lambda: SimpleNamespace(stdout=lines_then_sigterm()),
         )
         monkeypatch.setattr(
             bot.consumer, "shutdown_consumer", lambda proc: self.events.append("consumer")

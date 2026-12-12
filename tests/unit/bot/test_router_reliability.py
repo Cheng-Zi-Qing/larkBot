@@ -10,6 +10,7 @@ import pytest
 
 import config
 from bot import router, transport
+from shared import log_context
 from shared.result import Err, Ok
 
 CHAT = "c-reliability"
@@ -177,3 +178,17 @@ def test_a_lost_final_reply_is_logged(caplog: pytest.LogCaptureFixture) -> None:
 
 def test_a_delivered_final_reply_logs_nothing(caplog: pytest.LogCaptureFixture) -> None:
     assert "bot.reply_lost" not in answer_with(Ok(None), caplog)
+
+
+def test_the_agent_runs_with_the_request_id_bound_for_logging() -> None:
+    seen: list[object] = []
+
+    def record_context(*args: object, **kwargs: object) -> str:
+        seen.append(dict(log_context.current()))
+        return "好了"
+
+    with patch("agent.run", side_effect=record_context), patch.object(router, "send_reply"):
+        router._process_message("req_ctx", CHAT, "ou_owner", content="你好", message_id="om_1")
+
+    assert seen == [{"requestId": "req_ctx"}]
+    assert dict(log_context.current()) == {}

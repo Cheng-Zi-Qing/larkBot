@@ -13,6 +13,7 @@ import bot.router
 import config
 import hooks
 import tools
+from tests.fakes.consumer import lines_then_sigterm
 
 main: Callable[[], None] = bot.main
 
@@ -30,7 +31,7 @@ def quiet_main(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         bot.jobs_runtime, "start_jobs_runtime", lambda env: SimpleNamespace(shutdown=lambda: None)
     )
     monkeypatch.setattr(
-        bot.consumer, "start_event_consumer", lambda: SimpleNamespace(stdout=iter(()))
+        bot.consumer, "start_event_consumer", lambda: SimpleNamespace(stdout=lines_then_sigterm())
     )
     monkeypatch.setattr(bot.consumer, "shutdown_consumer", lambda proc: None)
     monkeypatch.setattr(bot.router, "shutdown", lambda: None)

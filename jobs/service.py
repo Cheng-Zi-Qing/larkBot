@@ -37,6 +37,7 @@ from jobs.ports import (
 )
 from jobs.spec import InvalidJobsFile, JobsFile, JobSpec
 from jobs.views import render_job_detail, render_job_list, render_run_output
+from shared import log_context
 from shared.errors import InvariantError
 from shared.result import Err, Ok, Result
 
@@ -414,6 +415,12 @@ class JobsService:
         return Ok(f"已开始 {found.value.name}，run_id={run_id}")
 
     def _run_claimed(
+        self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime
+    ) -> RunRecord:
+        with log_context.bound(job_id=job.id, run_id=run_id):
+            return self._run_bound(job, run_id=run_id, trigger=trigger, scheduled_at=scheduled_at)
+
+    def _run_bound(
         self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime
     ) -> RunRecord:
         started_at = self._clock.now()

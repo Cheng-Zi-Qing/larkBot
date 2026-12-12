@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import signal
 import uuid
 from collections.abc import Mapping
@@ -16,6 +17,7 @@ from bot.plan_doc import LarkPlanDoc
 from bot.transport import LarkCardChannel, dedup_check
 from jobs import wiring
 from jobs.boot_id import SysctlBootId
+from jobs.model import Alert, AlertKind
 from jobs.notify import LarkCliNotifier
 from jobs.ports import Notifier
 from jobs.process_start import PsStartTime
@@ -32,11 +34,29 @@ PLAN_DOC_SETTING = "PLAN_DOC"
 PLAN_WRITER_THREAD = "plan-doc"
 
 
+logger = logging.getLogger(__name__)
+
+
 @dataclass(frozen=True)
 class JobsRuntime:
     running: wiring.RunningJobs
     card_listener: CardListener | None = None
     plan_writer: ThreadPoolExecutor | None = None
+    notifier: Notifier | None = None
+
+    def alert_owner(self, kind: AlertKind, text: str, *, idempotency_key: str) -> None:
+        if self.notifier is None:
+            logger.warning("bot.owner_alert_skipped kind=%s", kind.value)
+            return
+        try:
+            sent = self.notifier.send(
+                Alert(kind=kind, job_id=None, text=text, idempotency_key=idempotency_key)
+            )
+        except Exception:
+            logger.exception("bot.owner_alert_failed kind=%s code=unexpected", kind.value)
+            return
+        if isinstance(sent, Err):
+            logger.warning("bot.owner_alert_failed kind=%s code=%s", kind.value, sent.code)
 
     def shutdown(self) -> None:
         jobs_commands.install(None)
@@ -59,9 +79,10 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
     loaded = load_settings(env)
     if isinstance(loaded, Err):
         raise InvariantError(f"{loaded.code}: {loaded.message}")
+    owner_notifier = notifier or build_notifier(loaded.value)
     running = wiring.start(
         loaded.value,
-        notifier=notifier or build_notifier(loaded.value),
+        notifier=owner_notifier,
         clock=wiring.SystemClock(),
         version=wiring.read_project_version(),
         boot_id=SysctlBootId().current,
@@ -77,7 +98,12 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
     )
     plan_journal.install(journal)
     journal.prepare()
-    return JobsRuntime(running, start_card_listener(control.handle_action), plan_writer=plan_writer)
+    return JobsRuntime(
+        running,
+        start_card_listener(control.handle_action),
+        plan_writer=plan_writer,
+        notifier=owner_notifier,
+    )
 
 
 def build_plan_doc() -> PlanDoc:

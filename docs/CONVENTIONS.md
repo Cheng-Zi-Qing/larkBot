@@ -41,7 +41,7 @@
 现有代码是平铺的模块，按功能分包：
 
 ```text
-bot/            飞书事件入口：consumer、router、commands、transport
+bot/            飞书事件入口：consumer、supervisor（consumer 退出后重启）、self_check（启动自检）、router、commands、transport
 agent/          agent 循环：loop、gate、planner、executor、history、progress
 tools/          飞书工具：__init__ 是注册表和执行，其余每个文件一个领域（im、docs、base、sheets…），按 TOOL_DOMAINS 的顺序注册
 memory/         SQLite 记忆：store（连接和建表）、session、cache、doc_index、summary、recall
@@ -49,7 +49,7 @@ agent/approvals.py  高危调用签名（工具名 + 规范化参数哈希），
 personas/  persona_tools/  workflows/   角色、角色专用工具、工作流模板
 llm.py  config.py  hooks.py  logger.py  web_tools.py  embedding.py  plan_tool.py
 jobs/           定时任务：领域、业务、端口、基础设施、组装（见下）
-shared/         Result、InvariantError
+shared/         Result、InvariantError、确认词解析、log_context（JSON 日志和 id 绑定）、cancellation 和 group_process（工具子进程按进程组取消）、restart_policy（重启间隔和提醒的纯函数）
 scripts/        运维和手动冒烟脚本，加变异分数闸门 mutation_gate.py
 deploy/         launchd 模板和 install.sh、upgrade.sh（在常开的 Mac 上手动执行），见 deploy/README.md
 extensions.py   加载 tools_custom/ 里的本地工具、personas_custom/rules.md 里的角色规则（都不进 git）
@@ -81,7 +81,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 ## 日志
 
-目标格式（可靠性 PR 的 R8 落地）：JSON lines，自动带 `requestId`、`jobId`、`runId`；事件名 `模块.事件`，全项目唯一，登记在这里。
+格式：JSON lines（`shared/log_context.py`），每行有 `ts`、`level`、`logger`、`event`（消息的第一个词）、`message`，在 `log_context.bound(...)` 里打的日志自动带 `requestId`、`jobId`、`runId`。router 处理一条消息、jobs 跑一次任务时会绑定这些 id。事件名 `模块.事件`，全项目唯一，登记在这里。不用 `print`；唯一例外是 `config.validate` 在退出前把缺哪项配置写到 stderr。
 
 | 事件 | 什么时候打 |
 |---|---|
@@ -122,6 +122,13 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.cancelled_reply_dropped`、`bot.cancelled_error_dropped` | 任务已被取消，丢弃它的回复或异常 |
 | `bot.plan_doc_failed` | 写执行计划文档失败（带错误码 `plan_doc.*`）；只记日志，任务照常执行，下一条记录会重试建文档 |
 | `bot.event_parse_failed` | 消息 consumer 输出了一行不是 JSON 的内容，已跳过 |
+| `bot.consumer_ready`、`bot.consumer_exit_reported`、`bot.consumer_stderr` | lark-cli 消息 consumer 自己在 stderr 上报的状态和输出 |
+| `bot.consumer_exited` | consumer 的输出结束了（带退出码），接着会重启 |
+| `bot.consumer_restarting` | 等多久后重启 consumer（1 秒起翻倍，最长 60 秒；连续跑满 5 分钟后重新从 1 秒算），以及 10 分钟内退出了几次 |
+| `bot.consumer_restart_failed` | 重启 consumer 失败（30 秒内没就绪等），按更长的间隔再试 |
+| `bot.self_check_passed`、`bot.self_check_failed`、`bot.self_check_crashed` | 启动自检的结果：lark-cli 的 bot 和 user 身份、LLM 能不能调通；失败的项合成一条提醒发给你 |
+| `bot.owner_alert_skipped`、`bot.owner_alert_failed` | 给你发 consumer 重启或自检提醒时没有 notifier，或发送失败 |
+| `hooks.hook_failed`、`hooks.custom_loaded`、`hooks.custom_load_failed` | hook 执行出错、自定义 hook 加载成功或失败 |
 
 ## 错误码
 
@@ -146,6 +153,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.already_running` | 要立即运行的任务还在运行 | `jobs.service.run_now`、`apply_change` |
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
 | `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |
+| `llm.unreachable` | 启动自检调 LLM 时 SDK 报错（key 不对、模型不存在、网络不通等） | `llm.probe` |
 | `transport.send_failed` | lark-cli 发回复失败、超时或拒绝了 markdown 和纯文本两种格式 | `bot.transport.send_reply` |
 | `jobs.invalid_setting` | `JOBS_MAX_WORKERS` 不是正整数，或 `HEALTHCHECK_URL` 不以 http:// 或 https:// 开头 | `jobs.settings.load_settings` |
 

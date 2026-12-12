@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -19,6 +20,7 @@ from bot.jobs_runtime import JobsRuntime, install_sigterm_handler, start_jobs_ru
 from jobs.model import Alert, AlertKind
 from plans import journal as plan_journal
 from shared.errors import InvariantError
+from tests.fakes.consumer import lines_then_sigterm
 from tests.fakes.notifier import RecordingNotifier
 from tests.unit.plans.test_journal import CREATED, FakePlanDoc
 
@@ -74,7 +76,7 @@ def test_main_starts_the_scheduler_and_stops_it_when_the_consumer_ends(
     for name, value in environment(tmp_path).items():
         monkeypatch.setenv(name, value)
     consumer = MagicMock()
-    consumer.stdout = iter([])
+    consumer.stdout = lines_then_sigterm()
     notifier = RecordingNotifier()
 
     with (
@@ -111,7 +113,7 @@ def test_main_installs_the_sigterm_handler_and_stops_jobs_before_anything_else(
     for name, value in environment(tmp_path).items():
         monkeypatch.setenv(name, value)
     consumer = MagicMock()
-    consumer.stdout = iter([])
+    consumer.stdout = lines_then_sigterm()
     previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
     order: list[str] = []
     original_shutdown = JobsRuntime.shutdown
@@ -240,7 +242,7 @@ def test_main_hands_each_event_line_to_the_inbox(
     for name, value in environment(tmp_path).items():
         monkeypatch.setenv(name, value)
     consumer = MagicMock()
-    consumer.stdout = iter(['{"content": "hi"}\n', "\n", "not json\n"])
+    consumer.stdout = lines_then_sigterm('{"content": "hi"}\n', "\n", "not json\n")
     handled: list[dict[str, str]] = []
     monkeypatch.setattr(bot.inbox, "handle_event", handled.append)
     monkeypatch.setattr(bot.router, "_executor", InlineExecutor())
@@ -265,3 +267,85 @@ def test_main_hands_each_event_line_to_the_inbox(
 class InlineExecutor:
     def submit(self, function: Callable[[dict[str, str]], None], event: dict[str, str]) -> None:
         function(event)
+
+
+def test_the_runtime_alerts_the_owner_through_its_notifier(tmp_path: Path) -> None:
+    notifier = RecordingNotifier()
+    runtime = start_jobs_runtime(environment(tmp_path), notifier=notifier)
+    try:
+        runtime.alert_owner(AlertKind.SELF_CHECK_FAILED, "自检没通过", idempotency_key="k1")
+    finally:
+        runtime.shutdown()
+
+    [alert] = [a for a in notifier.sent if a.kind is AlertKind.SELF_CHECK_FAILED]
+    assert alert.text == "自检没通过"
+    assert alert.idempotency_key == "k1"
+    assert alert.job_id is None
+
+
+def test_a_consumer_that_exits_is_restarted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in environment(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    first, second = MagicMock(), MagicMock()
+    first.stdout = iter(['{"content": "one"}\n'])
+    second.stdout = lines_then_sigterm('{"content": "two"}\n')
+    handled: list[dict[str, str]] = []
+    stopped: list[object] = []
+    delays: list[float] = []
+    monkeypatch.setattr(bot.inbox, "handle_event", handled.append)
+    monkeypatch.setattr(bot.router, "_executor", InlineExecutor())
+    monkeypatch.setattr(bot.router, "shutdown", lambda: None)
+    monkeypatch.setattr(
+        "bot.supervisor.time", SimpleNamespace(sleep=delays.append, monotonic=time.monotonic)
+    )
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+    with (
+        patch("bot.consumer.start_event_consumer", side_effect=[first, second]),
+        patch("bot.consumer.shutdown_consumer", side_effect=stopped.append),
+        patch("bot.jobs_runtime.build_notifier", return_value=RecordingNotifier()),
+        patch("config.validate"),
+        patch("hooks.load_custom_hooks"),
+    ):
+        try:
+            run_main()
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    assert handled == [{"content": "one"}, {"content": "two"}]
+    assert delays == [1]
+    assert stopped == [first, second]
+
+
+def test_startup_runs_the_self_check_with_an_owner_alert(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    no_real_self_check: list[Callable[[str], None]],
+) -> None:
+    for name, value in environment(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    consumer = MagicMock()
+    consumer.stdout = lines_then_sigterm()
+    notifier = RecordingNotifier()
+    monkeypatch.setattr(bot.router, "shutdown", lambda: None)
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+    with (
+        patch("bot.consumer.start_event_consumer", return_value=consumer),
+        patch("bot.consumer.shutdown_consumer"),
+        patch("bot.jobs_runtime.build_notifier", return_value=notifier),
+        patch("config.validate"),
+        patch("hooks.load_custom_hooks"),
+    ):
+        try:
+            run_main()
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+    [alert] = no_real_self_check
+    alert("lark-cli 没登录")
+
+    assert [a.text for a in notifier.sent if a.kind is AlertKind.SELF_CHECK_FAILED] == [
+        "lark-cli 没登录"
+    ]
