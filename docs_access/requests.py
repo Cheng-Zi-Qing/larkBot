@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from xml.sax.saxutils import escape
 
 from shared.lark_cli import literal_value
 from shared.result import Err, Ok, Result
@@ -200,3 +201,85 @@ def _count(tool_input: Mapping[str, object], key: str, default: int) -> int:
         return int(value)
     except ValueError:
         return default
+
+
+CONFIRMED_EDIT_COMMANDS = frozenset({"overwrite", "block_delete"})
+UNCONFIRMED_TOOLS = frozenset({"undo_doc_edit"})
+HISTORY_PAGE_SIZE = 20
+REVERT_WAIT_MS = 15_000
+
+
+def needs_confirmation(tool_name: str, tool_input: Mapping[str, object]) -> bool:
+    if tool_name in UNCONFIRMED_TOOLS:
+        return False
+    if tool_name == "edit_doc":
+        parsed = parse_update(tool_input)
+        return isinstance(parsed, Err) or parsed.value.command in CONFIRMED_EDIT_COMMANDS
+    if tool_name == "doc_diagram":
+        return bool(_text(tool_input, "whiteboard_token"))
+    return True
+
+
+def history_list_argv(doc: str, *, page_token: str = "") -> list[str]:
+    argv = ["lark-cli", "docs", "+history-list", "--as", "user", "--doc", doc]
+    argv += ["--page-size", str(HISTORY_PAGE_SIZE)]
+    return argv + _optional("--page-token", page_token)
+
+
+def history_revert_argv(doc: str, history_version_id: str) -> list[str]:
+    return [
+        "lark-cli",
+        "docs",
+        "+history-revert",
+        "--as",
+        "user",
+        "--doc",
+        doc,
+        "--history-version-id",
+        history_version_id,
+        "--wait-timeout-ms",
+        str(REVERT_WAIT_MS),
+    ]
+
+
+def revert_status_argv(doc: str, task_id: str) -> list[str]:
+    return [
+        "lark-cli",
+        "docs",
+        "+history-revert-status",
+        "--as",
+        "user",
+        "--doc",
+        doc,
+        "--task-id",
+        task_id,
+    ]
+
+
+def restore_argv(
+    doc: str, content: str, *, base_revision: int, reference_map: str = ""
+) -> list[str]:
+    request = UpdateRequest(doc=doc, command="overwrite", content=content)
+    argv = update_argv(request, base_revision=base_revision)
+    return argv + _optional("--reference-map", reference_map)
+
+
+def whiteboard_update_argv(whiteboard_token: str, mermaid: str) -> list[str]:
+    return [
+        "lark-cli",
+        "docs",
+        "+whiteboard-update",
+        "--as",
+        "user",
+        "--whiteboard-token",
+        whiteboard_token,
+        "--input_format",
+        "mermaid",
+        "--overwrite",
+        "--source",
+        literal_value(mermaid),
+    ]
+
+
+def whiteboard_xml(mermaid: str) -> str:
+    return f'<whiteboard type="mermaid">{escape(mermaid)}</whiteboard>'

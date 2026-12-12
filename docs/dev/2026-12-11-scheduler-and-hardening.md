@@ -279,6 +279,21 @@ jobs:
 - 新工具 `doc_history`：列出文档的历史版本；`doc_revert`：回滚到指定版本（要你确认）
 - 表格和幻灯片的 history 命令格式和文档一样，同样纳入撤销
 
+实现时的调整（PR 11b，9.2 的确认规则和画板、9.3）：
+- 写入记录：`edit_doc`、`undo_doc_edit`、`doc_revert` 成功后，`doc_audit` 的那条审计记录多一个 `doc_write` 字段（写入 ID、文档、写前版本、写后版本、撤销的是哪次写入）。撤销从最近 30 天的审计文件里倒着找
+- 没读过就写的文档，先取一次当前版本当基准版本，这样每次写入都有写前版本（11a 是直接按最新版本写）
+- 撤销不用斜杠命令：说「撤销」「改回去」，agent 调 `undo_doc_edit`。不给文档就撤销 bot 最近写过的那篇；连说几次就一步步往前退，撤销本身不会被下一次撤销撤回
+- 撤销前先核对版本：文档现在的版本必须等于 bot 最后一次写完的版本，否则说明之后有人改过，直接撤销会把别人的改动一起丢掉，所以拒绝，并提示用 `doc_history` 加 `doc_revert`（要确认）
+- 恢复方式：历史版本里有写前那个版本时用 `docs +history-revert` 并轮询到 `done`；飞书的历史版本是快照，不是每个版本都有，没有时按 lark-cli 文档的做法读出旧版本全文（带 `reference_map`）再整篇覆盖，覆盖时以当前版本为基准
+- 确认规则在审批闸门里按调用判断：`edit_doc` 只有 overwrite、block_delete 要确认；`undo_doc_edit` 不用确认；`doc_revert` 要确认；`doc_diagram` 插入新画板不用确认，覆盖已有画板（不能用文档版本撤销）要确认；其他审计工具照旧。注意：含写入步骤的计划仍然要先确认一次计划，这里去掉的是之后每个调用的第二次确认
+- `doc_diagram`：插入时用 `<whiteboard type="mermaid">` 写进文档（走 `edit_doc` 的同一条路，可撤销）；更新已有画板用 `docs +whiteboard-update --overwrite`，需要用户身份有 `board:whiteboard:node:create` 权限，部署机上要先执行 `lark-cli auth login --scope "board:whiteboard:node:create"`
+- 表格和幻灯片暂不纳入撤销：它们的 history 命令参数和翻页方式和文档不同（表格用 `--url`/`--spreadsheet-token` 和 `--end-version`，状态查询用 `--transaction-id`），而且写表格的工具不记版本号。留到后面单独做
+- `docs +history-revert` 没有基准版本参数，挡不住并发修改：撤销在翻完历史版本、真正回滚之前再核对一次当前版本，把窗口缩到一次请求；整篇覆盖那条路带 `--revision-id`，由服务端挡
+- 整篇覆盖恢复后，结果不是 success 或带警告都按失败处理，提示先读文档核对
+- 撤销时指定了文档，先取一次它的当前版本，这样用知识库链接撤销文档链接写入的改动也能对上
+- 确认规则复用 `edit_doc` 的参数校验，参数不合法时按要确认处理
+- 未在真实文档上验证：`--revision-id` 遇到过期基准是拒绝还是自动合并；一次写入是否只让版本号加一
+
 ### 9.4 评论协作（审核和产品经理用）
 
 - 新工具：`list_comments`（可只看未解决的）、`add_comment`（可以锚定到具体段落）、`reply_comment`、`resolve_comment`

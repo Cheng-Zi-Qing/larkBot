@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docs_access import history as docs_access_history
 from docs_access import tools as docs_access_tools
 from shared.lark_cli import literal_value
 from tools import ToolDef, _schema, register
@@ -193,6 +194,105 @@ register(
             "--title",
             literal_value(i["title"]),
         ],
+    )
+)
+
+register(
+    ToolDef(
+        name="undo_doc_edit",
+        description=(
+            "撤销 bot 最近一次对文档的改动（用户说「撤销」「改回去」时用）。"
+            "不给 doc 就撤销 bot 最近写过的那篇；再说一次撤销就再往前退一步。"
+            "如果文档在 bot 写完后又被别人改过，不会撤销，会说明原因。"
+        ),
+        identity="user",
+        category="write",
+        label="撤销文档改动",
+        claude_schema=_schema(
+            "undo_doc_edit",
+            "Undo the bot's latest change to a Lark document, restoring the version before it. "
+            "Without doc, undoes the bot's most recent document write; calling again steps "
+            "further back. Refuses if someone changed the document after the bot's write.",
+            {"doc": {"type": "string", "description": "Optional document ID or URL"}},
+            [],
+        ),
+        python_func=docs_access_history.undo_doc_edit,
+    )
+)
+
+register(
+    ToolDef(
+        name="doc_history",
+        description="列出飞书文档的历史版本（版本号、时间、编辑人），给 doc_revert 选版本用",
+        identity="user",
+        label="查看文档历史版本",
+        claude_schema=_schema(
+            "doc_history",
+            "List a Lark document's history versions (revision_id, history_version_id, "
+            "edit_time, editors), 20 per page",
+            {
+                "doc": {"type": "string", "description": "Document ID or URL"},
+                "page_token": {"type": "string", "description": "page_token from the last page"},
+            },
+            ["doc"],
+        ),
+        python_func=docs_access_history.doc_history,
+    )
+)
+
+register(
+    ToolDef(
+        name="doc_revert",
+        description="把飞书文档回滚到某个历史版本（history_version_id 来自 doc_history），之后的改动都会被撤掉",
+        identity="user",
+        category="write",
+        label="回滚文档",
+        claude_schema=_schema(
+            "doc_revert",
+            "Revert a Lark document to a history version from doc_history. Every change after "
+            "that version is discarded, including other people's.",
+            {
+                "doc": {"type": "string", "description": "Document ID or URL"},
+                "history_version_id": {
+                    "type": "string",
+                    "description": "history_version_id from doc_history (not revision_id)",
+                },
+            },
+            ["doc", "history_version_id"],
+        ),
+        python_func=docs_access_history.doc_revert,
+    )
+)
+
+register(
+    ToolDef(
+        name="doc_diagram",
+        description=(
+            "在飞书文档里插入画板，或更新已有画板，内容用 mermaid 写（流程图、架构图、时序图）。"
+            "插入时给 doc 和可选的 after_block_id（不给就加到文末）；更新时给 whiteboard_token。"
+        ),
+        identity="user",
+        category="write",
+        label="画图",
+        claude_schema=_schema(
+            "doc_diagram",
+            "Insert a whiteboard drawn from mermaid into a Lark document (after a block, or at "
+            "the end), or replace an existing whiteboard's content by whiteboard_token.",
+            {
+                "mermaid": {"type": "string", "description": "Mermaid source"},
+                "doc": {"type": "string", "description": "Document ID or URL, for insert"},
+                "after_block_id": {
+                    "type": "string",
+                    "description": "Insert after this block; omit to append",
+                },
+                "whiteboard_token": {
+                    "type": "string",
+                    "description": "Existing whiteboard to overwrite instead of inserting",
+                },
+            },
+            ["mermaid"],
+        ),
+        python_func=docs_access_history.doc_diagram,
     )
 )
 
