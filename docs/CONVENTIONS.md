@@ -112,6 +112,11 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.card_listener_stop_failed` | 退出时给监听进程组发信号失败，或 SIGKILL 后仍没退出 |
 | `bot.inbox_failed` | 处理一条消息时抛了意外异常（比如回复确认后执行改动失败），带 message_id |
 | `bot.listening`、`bot.shutting_down` | 主循环开始读消息、收到退出信号 |
+| `bot.message_received` | router 把一条消息交给 agent（request_id、sender_id、内容前 80 字） |
+| `bot.duplicate_skipped`、`bot.duplicate_content_skipped` | 重复投递的消息，或和正在执行的任务内容相同的消息，已跳过 |
+| `bot.intent_classified` | 有任务在执行时，新消息的意图分类结果 |
+| `bot.cancelled_reply_dropped`、`bot.cancelled_error_dropped` | 任务已被取消，丢弃它的回复或异常 |
+| `bot.plan_doc_failed` | 写执行计划文档失败（带错误码 `plan_doc.*`）；只记日志，任务照常执行，下一条记录会重试建文档 |
 | `bot.event_parse_failed` | 消息 consumer 输出了一行不是 JSON 的内容，已跳过 |
 
 ## 错误码
@@ -127,6 +132,10 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.unknown_job` | 没有这个任务 id，或 jobs.yaml 不存在 | `jobs.service`、`jobs.store.set_enabled`、`jobs.store.remove` |
 | `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
 | `jobs.rewrite_invalid` | 暂停、恢复或删除后生成的 jobs.yaml 解析不了，没有写入，原文件不变 | `jobs.store.YamlJobsStore` |
+| `plan_doc.create_failed` | 新建「larkBot 执行计划」文档失败，或 lark-cli 输出里没有文档 id 和链接 | `bot.plan_doc.LarkPlanDoc.create` |
+| `plan_doc.share_failed` | 给 `OWNER_OPEN_ID` 加文档的可管理权限失败；文档照常使用 | `bot.plan_doc.LarkPlanDoc.share` |
+| `plan_doc.append_failed` | 往计划文档末尾追加一条记录失败或超时 | `bot.plan_doc.LarkPlanDoc.append` |
+| `plan_doc.unexpected` | 记录时出了意料之外的异常（存储读写、写入队列已关闭等），带堆栈记日志；不影响任务和回复 | `plans.journal.PlanJournal` |
 | `jobs.no_such_run` | 任务没有第 n 次运行记录 | `jobs.service.logs_text` |
 | `jobs.run_failed` | 运行过程中抛了意外异常（已记日志 `jobs.task_failed`） | `jobs.service.run_job` |
 | `jobs.closing` | larkBot 正在退出，不再接新任务 | `jobs.service.run_job`、`run_now` |

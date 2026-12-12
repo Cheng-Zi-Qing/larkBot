@@ -3,13 +3,16 @@ from __future__ import annotations
 import signal
 import uuid
 from collections.abc import Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import datetime
 from types import FrameType
 
 from bot import job_control, jobs_commands
 from bot.card_actions import CardListener, start_card_listener
 from bot.job_changes import PendingJobChanges
 from bot.job_control import JobControl
+from bot.plan_doc import LarkPlanDoc
 from bot.transport import LarkCardChannel, dedup_check
 from jobs import wiring
 from jobs.boot_id import SysctlBootId
@@ -18,23 +21,34 @@ from jobs.ports import Notifier
 from jobs.process_start import PsStartTime
 from jobs.service import JobsService
 from jobs.settings import JobsSettings, load_settings
+from jobs.state import SqliteStateStore
+from plans import journal as plan_journal
+from plans.journal import PlanDoc, PlanJournal, configured_link
 from shared.errors import InvariantError
 from shared.result import Err
 
 PROPOSAL_ID_CHARS = 12
+PLAN_DOC_SETTING = "PLAN_DOC"
+PLAN_WRITER_THREAD = "plan-doc"
 
 
 @dataclass(frozen=True)
 class JobsRuntime:
     running: wiring.RunningJobs
     card_listener: CardListener | None = None
+    plan_writer: ThreadPoolExecutor | None = None
 
     def shutdown(self) -> None:
         jobs_commands.install(None)
         job_control.install(None)
-        if self.card_listener is not None:
-            self.card_listener.stop()
-        self.running.shutdown()
+        plan_journal.install(None)
+        try:
+            if self.card_listener is not None:
+                self.card_listener.stop()
+            self.running.shutdown()
+        finally:
+            if self.plan_writer is not None:
+                self.plan_writer.shutdown(wait=False)
 
 
 def build_notifier(settings: JobsSettings) -> Notifier:
@@ -57,7 +71,34 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
     jobs_commands.install(running.service)
     control = build_job_control(running.service, loaded.value)
     job_control.install(control)
-    return JobsRuntime(running, start_card_listener(control.handle_action))
+    plan_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix=PLAN_WRITER_THREAD)
+    journal = build_plan_journal(
+        loaded.value, plan_writer=plan_writer, plan_doc_setting=env.get(PLAN_DOC_SETTING, "")
+    )
+    plan_journal.install(journal)
+    journal.prepare()
+    return JobsRuntime(running, start_card_listener(control.handle_action), plan_writer=plan_writer)
+
+
+def build_plan_doc() -> PlanDoc:
+    return LarkPlanDoc()
+
+
+def build_plan_journal(
+    settings: JobsSettings, *, plan_writer: ThreadPoolExecutor, plan_doc_setting: str
+) -> PlanJournal:
+    return PlanJournal(
+        doc=build_plan_doc(),
+        store=SqliteStateStore(settings.db_path),
+        clock=_local_now,
+        submit=plan_writer.submit,
+        owner_open_id=settings.owner_open_id,
+        configured=configured_link(plan_doc_setting),
+    )
+
+
+def _local_now() -> datetime:
+    return wiring.SystemClock().now().astimezone()
 
 
 def build_job_control(service: JobsService, settings: JobsSettings) -> JobControl:

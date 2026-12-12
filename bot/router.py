@@ -1,23 +1,45 @@
-"""bot/router.py — 消息路由：意图分类、任务管理、agent 调用。"""
-
 from __future__ import annotations
 
+import logging
 import re
-import sys
 import threading
 import uuid
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from typing import Any
 
 import agent
 import config
-import logger
-from agent.planner import _persisted_plans, _plans_lock, clear_persisted_plan
+import llm
+import logger as error_log
+from agent.planner import (
+    _CONFIRM_REQUEST_MARKERS,
+    _persisted_plans,
+    _plans_lock,
+    clear_persisted_plan,
+)
 from bot import callbacks, commands
 from bot.transport import dedup_check, send_reply
+from plans import journal as plan_journal
+from plans.journal import PlanAnswer, TaskOutcome
 
 _CONFIRM_KEYWORDS = ("执行", "确认", "好的", "可以", "继续", "没问题", "ok", "yes", "go")
 _CANCEL_KEYWORDS = ("取消", "算了", "不要了", "不用了", "不做了", "重来", "cancel", "stop")
+INTENTS = ("cancel", "supplement", "confirm", "status", "new_task")
+FALLBACK_INTENT = "new_task"
+INTENT_MAX_TOKENS = 10
+INTENT_EXCERPT_CHARS = 200
+TITLE_CHARS = 50
+LOG_EXCERPT_CHARS = 80
+ERROR_DETAIL_CHARS = 200
+CJK_SHORT_MESSAGE = 3
+LATIN_SHORT_MESSAGE = 10
+CJK_PATTERN = re.compile(r"[一-鿿぀-ヿ가-힯]")
+EMPTY_REPLY = "（模型返回为空，请重新描述你的问题）"
+PLAN_CANCELLED_REPLY = "⏹️ 已取消计划，你可以重新描述需求。"
+PLAN_ADJUSTED_REPLY = "📝 收到调整要求，重新执行。"
+PLAN_DOC_FOOTER = "📄 计划和结果已记入[执行记录]({url})"
 
 _INTENT_PROMPT = (
     "你是一个意图分类器。用户之前发了一条消息启动了任务，现在又发了新消息。\n"
@@ -32,236 +54,293 @@ _INTENT_PROMPT = (
     "只输出 cancel/supplement/confirm/status/new_task 中的一个词。"
 )
 
+logger = logging.getLogger(__name__)
+
 
 @dataclass
 class _ChatTask:
-    """Tracks a running agent task for a chat."""
-
     cancel_event: threading.Event
     original_message: str
     request_id: str
 
 
-_active_tasks: dict[str, _ChatTask] = {}  # chat_id → running task
+@dataclass(frozen=True)
+class _Incoming:
+    request_id: str
+    chat_id: str
+    sender_id: str
+    content: str
+    message_id: str
+
+
+_active_tasks: dict[str, _ChatTask] = {}
 _tasks_lock = threading.Lock()
 _executor = ThreadPoolExecutor(max_workers=4)
 
 
 def classify_intent(old_message: str, new_message: str) -> str:
-    """LLM call to classify new message intent relative to running task."""
     try:
-        import llm
-
-        client = llm.get_client()
-        prompt = _INTENT_PROMPT.format(old_message=old_message[:200], new_message=new_message[:200])
-        resp = client.chat(
-            messages=[{"role": "user", "content": prompt}],
+        response = llm.get_client().chat(
+            messages=[
+                {
+                    "role": "user",
+                    "content": _INTENT_PROMPT.format(
+                        old_message=old_message[:INTENT_EXCERPT_CHARS],
+                        new_message=new_message[:INTENT_EXCERPT_CHARS],
+                    ),
+                }
+            ],
             system="只输出一个分类词，不要输出其他内容。",
             tools=[],
             model=config.LLM_MODEL,
-            max_tokens=10,
+            max_tokens=INTENT_MAX_TOKENS,
         )
-        result = (resp.text or "").strip().lower()
-        if result in ("cancel", "supplement", "confirm", "status", "new_task"):
-            return result
-        # Fuzzy match
-        for word in ("cancel", "supplement", "confirm", "status", "new_task"):
-            if word in result:
-                return word
-        return "new_task"
+        result = (response.text or "").strip().lower()
     except Exception:
-        return "new_task"
+        return FALLBACK_INTENT
+    if result in INTENTS:
+        return result
+    return next((intent for intent in INTENTS if intent in result), FALLBACK_INTENT)
 
 
-def handle_message(event: dict):
-    """主路由逻辑：去重 → 命令 → 意图分类 → 分派 agent。"""
-    chat_id = event.get("chat_id", "")
-    sender_id = event.get("sender_id", "")
-    content = event.get("content", "")
-    message_id = event.get("message_id", "")
-    event_id = event.get("event_id", "")
-    request_id = f"req_{uuid.uuid4().hex[:12]}"
-
-    if sender_id != config.OWNER_OPEN_ID:
-        logger.log_error(
-            request_id, "bot:router", "bot.sender_rejected", stderr=f"sender_id={sender_id}"
+def handle_message(event: dict[str, Any]) -> None:
+    incoming = _Incoming(
+        request_id=f"req_{uuid.uuid4().hex[:12]}",
+        chat_id=event.get("chat_id", ""),
+        sender_id=event.get("sender_id", ""),
+        content=event.get("content", ""),
+        message_id=event.get("message_id", ""),
+    )
+    if incoming.sender_id != config.OWNER_OPEN_ID:
+        error_log.log_error(
+            incoming.request_id,
+            "bot:router",
+            "bot.sender_rejected",
+            stderr=f"sender_id={incoming.sender_id}",
         )
         return
-
-    if not content:
+    if not incoming.content or _is_duplicate(incoming, event.get("event_id", "")):
         return
-
-    # Deduplicate: check BOTH message_id and event_id.
-    # message_id is stable across Feishu re-deliveries; event_id changes per delivery.
-    if message_id and dedup_check(message_id):
-        print(f"[BOT] [{request_id}] Dedup skip (msg): {message_id}", file=sys.stderr)
+    if incoming.content.startswith("/"):
+        _handle_command(incoming)
         return
-    if event_id and dedup_check(event_id):
-        print(f"[BOT] [{request_id}] Dedup skip (evt): {event_id}", file=sys.stderr)
+    if _handled_while_running(incoming):
         return
-
-    # Command handling
-    if content.startswith("/"):
-        forward = commands.handle(content, chat_id, request_id, sender_id=sender_id)
-        if forward:
-            handle_message(
-                {
-                    "chat_id": forward.chat_id,
-                    "sender_id": forward.sender_id,
-                    "content": forward.content,
-                    "message_id": "",
-                }
-            )
+    if _plan_awaits_answer(incoming.chat_id):
+        _answer_plan(incoming)
         return
+    _start(incoming, incoming.content, clear_history=True)
 
-    # Check if there's a running task for this chat
+
+def _is_duplicate(incoming: _Incoming, event_id: str) -> bool:
+    for key in (incoming.message_id, event_id):
+        if key and dedup_check(key):
+            logger.info("bot.duplicate_skipped request_id=%s key=%s", incoming.request_id, key)
+            return True
+    return False
+
+
+def _handle_command(incoming: _Incoming) -> None:
+    forward = commands.handle(
+        incoming.content, incoming.chat_id, incoming.request_id, sender_id=incoming.sender_id
+    )
+    if forward:
+        handle_message(
+            {
+                "chat_id": forward.chat_id,
+                "sender_id": forward.sender_id,
+                "content": forward.content,
+                "message_id": "",
+            }
+        )
+
+
+def _handled_while_running(incoming: _Incoming) -> bool:
     with _tasks_lock:
-        active = _active_tasks.get(chat_id)
+        active = _active_tasks.get(incoming.chat_id)
+    if active is None or active.cancel_event.is_set():
+        return False
+    if incoming.content.strip() == active.original_message.strip():
+        logger.info("bot.duplicate_content_skipped request_id=%s", incoming.request_id)
+        return True
+    intent = classify_intent(active.original_message, incoming.content)
+    logger.info(
+        "bot.intent_classified request_id=%s intent=%s old=%s",
+        incoming.request_id,
+        intent,
+        active.original_message[:TITLE_CHARS],
+    )
+    handler = _WHILE_RUNNING.get(intent)
+    if handler is None:
+        return False
+    handler(incoming, active)
+    return True
 
-    if active and not active.cancel_event.is_set():
-        # Duplicate delivery: same content as running task — skip silently
-        if content.strip() == active.original_message.strip():
-            print(
-                f"[BOT] [{request_id}] Duplicate content skip (same as active task)",
-                file=sys.stderr,
-            )
-            return
 
-        # There's a running task — classify intent
-        intent = classify_intent(active.original_message, content)
-        print(
-            f"[BOT] [{request_id}] Intent: {intent} (old: {active.original_message[:40]})",
-            file=sys.stderr,
+def _resume(incoming: _Incoming, active: _ChatTask) -> None:
+    _start(incoming, incoming.content, clear_history=False)
+
+
+def _report_running(incoming: _Incoming, active: _ChatTask) -> None:
+    send_reply(
+        incoming.chat_id,
+        f"🔄 正在执行中: {active.original_message[:TITLE_CHARS]}\n请稍候，完成后会通知你。",
+    )
+
+
+def _stop(incoming: _Incoming, active: _ChatTask) -> None:
+    active.cancel_event.set()
+    journal = plan_journal.installed()
+    if journal is not None:
+        journal.task_finished(
+            incoming.chat_id, outcome=TaskOutcome.CANCELLED, detail=incoming.content
         )
 
-        if intent == "confirm":
-            _run_task(request_id, chat_id, sender_id, content, message_id, clear_history=False)
-            return
 
-        elif intent == "status":
-            send_reply(
-                chat_id, f"🔄 正在执行中: {active.original_message[:50]}\n请稍候，完成后会通知你。"
-            )
-            return
+def _cancel(incoming: _Incoming, active: _ChatTask) -> None:
+    _stop(incoming, active)
+    send_reply(incoming.chat_id, f"⏹️ 已取消: {active.original_message[:TITLE_CHARS]}")
 
-        elif intent == "cancel":
-            active.cancel_event.set()
-            send_reply(chat_id, f"⏹️ 已取消: {active.original_message[:50]}")
-            return
 
-        elif intent == "supplement":
-            active.cancel_event.set()
-            merged = f"{active.original_message}\n\n[补充] {content}"
-            send_reply(
-                chat_id,
-                f"📝 收到补充，重新执行:\n原始: {active.original_message[:50]}\n补充: {content[:50]}",
-            )
-            _run_task(request_id, chat_id, sender_id, merged, message_id)
-            return
+def _supplement(incoming: _Incoming, active: _ChatTask) -> None:
+    _stop(incoming, active)
+    send_reply(
+        incoming.chat_id,
+        f"📝 收到补充，重新执行:\n原始: {active.original_message[:TITLE_CHARS]}\n"
+        f"补充: {incoming.content[:TITLE_CHARS]}",
+    )
+    merged = f"{active.original_message}\n\n[补充] {incoming.content}"
+    _start(incoming, merged, clear_history=True)
 
-        elif intent == "new_task":
-            # Guard: very short messages are unlikely to be genuine new tasks
-            # — more likely noise or casual acknowledgments. Downgrade to status.
-            # CJK characters carry more meaning per char, so use a lower threshold.
-            _short_threshold = 3 if re.search(r"[一-鿿぀-ヿ가-힯]", content) else 10
-            if len(content.strip()) < _short_threshold:
-                send_reply(
-                    chat_id,
-                    f"🔄 正在执行中: {active.original_message[:50]}\n请稍候，完成后会通知你。",
-                )
-                return
-            active.cancel_event.set()
-            send_reply(chat_id, f"⏹️ 已取消旧任务: {active.original_message[:50]}\n▶️ 开始新任务")
-            _run_task(request_id, chat_id, sender_id, content, message_id)
-            return
 
-    # No active task — check if there's a pending unconfirmed plan awaiting user response
+def _replace(incoming: _Incoming, active: _ChatTask) -> None:
+    short = CJK_SHORT_MESSAGE if CJK_PATTERN.search(incoming.content) else LATIN_SHORT_MESSAGE
+    if len(incoming.content.strip()) < short:
+        _report_running(incoming, active)
+        return
+    _stop(incoming, active)
+    send_reply(
+        incoming.chat_id,
+        f"⏹️ 已取消旧任务: {active.original_message[:TITLE_CHARS]}\n▶️ 开始新任务",
+    )
+    _start(incoming, incoming.content, clear_history=True)
+
+
+_WHILE_RUNNING: dict[str, Callable[[_Incoming, _ChatTask], None]] = {
+    "confirm": _resume,
+    "status": _report_running,
+    "cancel": _cancel,
+    "supplement": _supplement,
+    "new_task": _replace,
+}
+
+
+def _plan_awaits_answer(chat_id: str) -> bool:
     with _plans_lock:
         pending = _persisted_plans.get(chat_id)
-        pending_unconfirmed = pending and not pending.get("confirmed", True)
+        return isinstance(pending, dict) and not pending.get("confirmed", True)
 
-    if pending_unconfirmed:
-        content_lower = content.strip().lower()
-        if any(kw in content_lower for kw in _CONFIRM_KEYWORDS):
-            # User confirmed — mark plan as confirmed, resume agent loop
-            with _plans_lock:
-                if chat_id in _persisted_plans:
-                    _persisted_plans[chat_id]["confirmed"] = True
-            _run_task(request_id, chat_id, sender_id, content, message_id, clear_history=False)
-        elif any(kw in content_lower for kw in _CANCEL_KEYWORDS):
-            # User cancelled — clear plan and history
-            clear_persisted_plan(chat_id)
-            agent.history.pop(chat_id, None)
-            send_reply(chat_id, "⏹️ 已取消计划，你可以重新描述需求。")
-        else:
-            # User is supplementing/modifying the plan — treat as adjustment
-            clear_persisted_plan(chat_id)
-            # Retrieve original task from history to merge with supplement
-            original = ""
-            chat_history = agent.history.get(chat_id)
-            if chat_history:
-                for msg in chat_history:
-                    if msg.get("role") == "user":
-                        original = msg.get("content", "")
-                        break
-            if original:
-                merged = f"{original}\n\n[补充要求] {content}"
-            else:
-                merged = content
-            send_reply(chat_id, f"📝 收到调整要求，重新执行。")
-            _run_task(request_id, chat_id, sender_id, merged, message_id)
-        return
 
-    # No pending plan — always start fresh
-    _run_task(request_id, chat_id, sender_id, content, message_id, clear_history=True)
+def _answer_plan(incoming: _Incoming) -> None:
+    lowered = incoming.content.strip().lower()
+    if any(keyword in lowered for keyword in _CONFIRM_KEYWORDS):
+        with _plans_lock:
+            if incoming.chat_id in _persisted_plans:
+                _persisted_plans[incoming.chat_id]["confirmed"] = True
+        _record_answer(incoming.chat_id, PlanAnswer.CONFIRMED)
+        _start(incoming, incoming.content, clear_history=False)
+    elif any(keyword in lowered for keyword in _CANCEL_KEYWORDS):
+        _record_answer(incoming.chat_id, PlanAnswer.CANCELLED)
+        clear_persisted_plan(incoming.chat_id)
+        agent.history.pop(incoming.chat_id, None)
+        send_reply(incoming.chat_id, PLAN_CANCELLED_REPLY)
+    else:
+        _record_answer(incoming.chat_id, PlanAnswer.ADJUSTED)
+        clear_persisted_plan(incoming.chat_id)
+        original = _first_user_message(incoming.chat_id)
+        merged = f"{original}\n\n[补充要求] {incoming.content}" if original else incoming.content
+        send_reply(incoming.chat_id, PLAN_ADJUSTED_REPLY)
+        _start(incoming, merged, clear_history=True)
+
+
+def _record_answer(chat_id: str, answer: PlanAnswer) -> None:
+    journal = plan_journal.installed()
+    if journal is not None:
+        journal.plan_answered(chat_id, answer)
+
+
+def _first_user_message(chat_id: str) -> object:
+    messages = agent.history.get(chat_id) or []
+    return next(
+        (message.get("content", "") for message in messages if message.get("role") == "user"), ""
+    )
+
+
+def _start(incoming: _Incoming, content: str, *, clear_history: bool) -> None:
+    _run_task(
+        incoming.request_id,
+        incoming.chat_id,
+        incoming.sender_id,
+        content=content,
+        message_id=incoming.message_id,
+        clear_history=clear_history,
+    )
 
 
 def _run_task(
     request_id: str,
     chat_id: str,
     sender_id: str,
+    *,
     content: str,
     message_id: str,
     clear_history: bool = True,
-):
-    """Start a new agent task in the thread pool."""
+) -> None:
     cancel_event = threading.Event()
     task = _ChatTask(cancel_event=cancel_event, original_message=content, request_id=request_id)
-
     with _tasks_lock:
         old = _active_tasks.get(chat_id)
         if old:
             old.cancel_event.set()
         _active_tasks[chat_id] = task
-
-    # Only clear history when starting a genuinely new task
     if clear_history:
         agent.history.pop(chat_id, None)
         with agent._plans_lock:
             agent._confirmed_plans.pop(chat_id, None)
 
-    def _execute():
+    def execute() -> None:
         try:
-            _process_message(request_id, chat_id, sender_id, content, message_id, cancel_event)
+            _process_message(
+                request_id,
+                chat_id,
+                sender_id,
+                content=content,
+                message_id=message_id,
+                cancel_event=cancel_event,
+            )
         finally:
             with _tasks_lock:
-                # Only clear if this is still the active task
                 if _active_tasks.get(chat_id) is task:
                     del _active_tasks[chat_id]
 
-    _executor.submit(_execute)
+    _executor.submit(execute)
 
 
 def _process_message(
     request_id: str,
     chat_id: str,
     sender_id: str,
+    *,
     content: str,
     message_id: str,
     cancel_event: threading.Event | None = None,
-):
-    print(f"[BOT] [{request_id}] From {sender_id}: {content[:80]}", file=sys.stderr)
-
+) -> None:
+    logger.info(
+        "bot.message_received request_id=%s sender_id=%s content=%s",
+        request_id,
+        sender_id,
+        content[:LOG_EXCERPT_CHARS],
+    )
     try:
         reply = agent.run(
             request_id,
@@ -269,43 +348,79 @@ def _process_message(
             content,
             sender_id=sender_id,
             on_progress=callbacks.make_progress_cb(chat_id, cancel_event),
-            on_plan=callbacks.make_plan_cb(chat_id, cancel_event),
+            on_plan=_plan_callback(chat_id, content=content, cancel_event=cancel_event),
             cancel_event=cancel_event,
         )
-
-        # If cancelled mid-run, don't send reply — new task owns the chat now
-        if cancel_event and cancel_event.is_set():
-            print(f"[BOT] [{request_id}] Cancelled, discarding result", file=sys.stderr)
+    except Exception as error:
+        if _was_cancelled(cancel_event):
+            logger.info("bot.cancelled_error_dropped request_id=%s error=%s", request_id, error)
             return
-
-        if not reply or not reply.strip():
-            reply = "（模型返回为空，请重新描述你的问题）"
-
-        # Routing suggestion: hint user if another persona is better suited
-        suggested = config.detect_persona_routing(content)
-        if suggested:
-            persona_name = config.PERSONAS.get(suggested, {}).get("name", suggested)
-            reply += f"\n\n💡 这类问题切换到 /{suggested}（{persona_name}）可能效果更好"
-
-        send_reply(chat_id, reply)
-    except Exception as e:
-        # If cancelled, swallow errors silently
-        if cancel_event and cancel_event.is_set():
-            print(f"[BOT] [{request_id}] Cancelled (exception swallowed): {e}", file=sys.stderr)
-            return
-        logger.log_error(request_id, "bot", "AgentError", stderr=str(e))
-        err_name = type(e).__name__
-        err_detail = str(e)[:200]
-        if "rate" in err_name.lower():
-            send_reply(chat_id, "当前请求太频繁，请稍等片刻再试。")
-        elif "timeout" in err_name.lower():
-            send_reply(chat_id, "请求超时了，请稍后再试。")
-        elif "content-blocked" in err_detail or "content_blocked" in err_detail:
-            send_reply(chat_id, "请求被上游服务拦截，请稍后重试。如持续出现请联系管理员。")
-        else:
-            send_reply(chat_id, f"处理失败（{err_name}）：{err_detail}")
+        error_log.log_error(request_id, "bot", "AgentError", stderr=str(error))
+        failure = _failure_reply(error)
+        send_reply(chat_id, _recorded(chat_id, failure, outcome=TaskOutcome.FAILED))
+        return
+    if _was_cancelled(cancel_event):
+        logger.info("bot.cancelled_reply_dropped request_id=%s", request_id)
+        return
+    answer = _with_routing_hint(reply if reply and reply.strip() else EMPTY_REPLY, content)
+    send_reply(chat_id, _recorded(chat_id, answer, outcome=TaskOutcome.DONE))
 
 
-def shutdown():
-    """关闭线程池。"""
+def _plan_callback(
+    chat_id: str, *, content: str, cancel_event: threading.Event | None
+) -> Callable[..., None]:
+    show_plan = callbacks.make_plan_cb(chat_id, cancel_event)
+
+    def on_plan(steps: list[str], auto_confirmed: bool = False) -> None:
+        show_plan(steps, auto_confirmed)
+        journal = plan_journal.installed()
+        if journal is not None and not _was_cancelled(cancel_event):
+            journal.plan_proposed(
+                chat_id, request=content, steps=steps, auto_confirmed=auto_confirmed
+            )
+
+    return on_plan
+
+
+def _recorded(chat_id: str, reply: str, *, outcome: TaskOutcome) -> str:
+    journal = plan_journal.installed()
+    if journal is None or not journal.has_open_plan(chat_id):
+        return reply
+    if not _paused(chat_id, reply):
+        journal.task_finished(chat_id, outcome=outcome, detail=reply)
+    url = journal.link()
+    return f"{reply}\n\n{PLAN_DOC_FOOTER.format(url=url)}" if url else reply
+
+
+def _paused(chat_id: str, reply: str) -> bool:
+    return _plan_awaits_answer(chat_id) or any(
+        marker in reply for marker in _CONFIRM_REQUEST_MARKERS
+    )
+
+
+def _was_cancelled(cancel_event: threading.Event | None) -> bool:
+    return cancel_event is not None and cancel_event.is_set()
+
+
+def _with_routing_hint(reply: str, content: str) -> str:
+    suggested = config.detect_persona_routing(content)
+    if not suggested:
+        return reply
+    persona_name = config.PERSONAS.get(suggested, {}).get("name", suggested)
+    return f"{reply}\n\n💡 这类问题切换到 /{suggested}（{persona_name}）可能效果更好"
+
+
+def _failure_reply(error: Exception) -> str:
+    name = type(error).__name__
+    detail = str(error)[:ERROR_DETAIL_CHARS]
+    if "rate" in name.lower():
+        return "当前请求太频繁，请稍等片刻再试。"
+    if "timeout" in name.lower():
+        return "请求超时了，请稍后再试。"
+    if "content-blocked" in detail or "content_blocked" in detail:
+        return "请求被上游服务拦截，请稍后重试。如持续出现请联系管理员。"
+    return f"处理失败（{name}）：{detail}"
+
+
+def shutdown() -> None:
     _executor.shutdown(wait=False)

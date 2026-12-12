@@ -458,7 +458,7 @@ class TestRouter(unittest.TestCase):
         mock_run.assert_called_once()
         args = mock_run.call_args
         self.assertEqual(args[0][1], "c1")  # chat_id
-        self.assertEqual(args[0][3], "帮我查日程")  # content
+        self.assertEqual(args.kwargs["content"], "帮我查日程")  # content
 
     @patch("bot.router.classify_intent", return_value="cancel")
     @patch("bot.router.send_reply")
@@ -491,7 +491,7 @@ class TestRouter(unittest.TestCase):
         handle_message({"chat_id": "c1", "content": "限定中文结果", "message_id": "m2"})
         self.assertTrue(cancel_evt.is_set())  # old task cancelled
         # _run_task called with merged content
-        merged = mock_run.call_args[0][3]
+        merged = mock_run.call_args.kwargs["content"]
         self.assertIn("帮我搜索AI", merged)
         self.assertIn("[补充] 限定中文结果", merged)
 
@@ -509,7 +509,7 @@ class TestRouter(unittest.TestCase):
         handle_message({"chat_id": "c1", "content": "帮我发邮件", "message_id": "m2"})
         self.assertTrue(cancel_evt.is_set())
         # New task started with new content
-        self.assertEqual(mock_run.call_args[0][3], "帮我发邮件")
+        self.assertEqual(mock_run.call_args.kwargs["content"], "帮我发邮件")
 
     @patch("bot.router.classify_intent", return_value="status")
     @patch("bot.router.send_reply")
@@ -594,7 +594,7 @@ class TestProcessMessage(unittest.TestCase):
     def test_normal_reply(self, mock_agent, mock_reply):
         from bot.router import _process_message
 
-        _process_message("req_1", "c1", "user_1", "你好", "m1")
+        _process_message("req_1", "c1", "user_1", content="你好", message_id="m1")
         mock_reply.assert_called()
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("这是回复", reply_text)
@@ -604,7 +604,7 @@ class TestProcessMessage(unittest.TestCase):
     def test_empty_reply_fallback(self, mock_agent, mock_reply):
         from bot.router import _process_message
 
-        _process_message("req_1", "c1", "user_1", "你好", "m1")
+        _process_message("req_1", "c1", "user_1", content="你好", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("模型返回为空", reply_text)
 
@@ -613,7 +613,7 @@ class TestProcessMessage(unittest.TestCase):
     def test_error_reply(self, mock_agent, mock_reply):
         from bot.router import _process_message
 
-        _process_message("req_1", "c1", "user_1", "你好", "m1")
+        _process_message("req_1", "c1", "user_1", content="你好", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("处理失败", reply_text)
         self.assertIn("RuntimeError", reply_text)
@@ -626,7 +626,7 @@ class TestProcessMessage(unittest.TestCase):
             pass
 
         with patch("agent.run", side_effect=RateLimitError("too many requests")):
-            _process_message("req_1", "c1", "user_1", "你好", "m1")
+            _process_message("req_1", "c1", "user_1", content="你好", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("请求太频繁", reply_text)
 
@@ -637,7 +637,9 @@ class TestProcessMessage(unittest.TestCase):
 
         cancel = threading.Event()
         cancel.set()  # pre-cancelled
-        _process_message("req_1", "c1", "user_1", "你好", "m1", cancel_event=cancel)
+        _process_message(
+            "req_1", "c1", "user_1", content="你好", message_id="m1", cancel_event=cancel
+        )
         mock_reply.assert_not_called()  # result discarded
 
     @patch("bot.router.send_reply")
@@ -647,7 +649,9 @@ class TestProcessMessage(unittest.TestCase):
 
         cancel = threading.Event()
         cancel.set()  # pre-cancelled
-        _process_message("req_1", "c1", "user_1", "你好", "m1", cancel_event=cancel)
+        _process_message(
+            "req_1", "c1", "user_1", content="你好", message_id="m1", cancel_event=cancel
+        )
         mock_reply.assert_not_called()
 
 
@@ -829,7 +833,7 @@ class TestEdgeCases(unittest.TestCase):
         from bot.router import _process_message
 
         with patch("config.detect_persona_routing", return_value="analyst"):
-            _process_message("req_1", "c1", "user_1", "分析市场趋势", "m1")
+            _process_message("req_1", "c1", "user_1", content="分析市场趋势", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("💡", reply_text)
         self.assertIn("/analyst", reply_text)
@@ -841,7 +845,7 @@ class TestEdgeCases(unittest.TestCase):
         from bot.router import _process_message
 
         with patch("config.detect_persona_routing", return_value=None):
-            _process_message("req_1", "c1", "user_1", "你好", "m1")
+            _process_message("req_1", "c1", "user_1", content="你好", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertNotIn("💡", reply_text)
 
@@ -851,7 +855,7 @@ class TestEdgeCases(unittest.TestCase):
         """Content blocked errors get special user-friendly message."""
         from bot.router import _process_message
 
-        _process_message("req_1", "c1", "user_1", "test", "m1")
+        _process_message("req_1", "c1", "user_1", content="test", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("被上游服务拦截", reply_text)
 

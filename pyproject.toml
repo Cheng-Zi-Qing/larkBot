@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.5.0"
+version = "0.6.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -65,7 +65,6 @@ max-statements = 40
 "bot/commands.py" = ["PLR0912"]
 "bot/consumer.py" = ["PLC0415", "PLW1509", "PLW2901", "S607", "SIM105", "T201"]
 "bot/formatter.py" = ["B905", "E501", "N806", "PLC0207", "PLR0911", "PLR0917", "PLR1702", "PLR2004", "PLW2901", "SIM108"]
-"bot/router.py" = ["C901", "E501", "F541", "PLC0415", "PLR0911", "PLR0912", "PLR0917", "PLR1702", "SIM108", "T201"]
 "config.py" = ["E501", "PLC0415", "PLW0603", "T201"]
 "embedding.py" = ["B905", "F401", "PLC0415", "PLW0603"]
 "hooks.py" = ["PLC0206", "T201", "UP035"]
@@ -124,7 +123,6 @@ module = [
     "bot.commands",
     "bot.consumer",
     "bot.formatter",
-    "bot.router",
     "config",
     "embedding",
     "hooks_custom.example",
@@ -149,7 +147,7 @@ module = [
 ignore_errors = true
 
 [tool.importlinter]
-root_packages = ["jobs", "shared"]
+root_packages = ["jobs", "shared", "plans"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -221,9 +219,15 @@ forbidden_modules = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "jobs and shared stay independent of the rest of the bot"
+name = "plan records touch no infrastructure or jobs"
 type = "forbidden"
-source_modules = ["jobs", "shared"]
+source_modules = ["plans"]
+forbidden_modules = ["jobs", "sqlite3", "subprocess", "asyncio", "dotenv"]
+
+[[tool.importlinter.contracts]]
+name = "jobs, plans and shared stay independent of the rest of the bot"
+type = "forbidden"
+source_modules = ["jobs", "shared", "plans"]
 forbidden_modules = [
     "bot",
     "agent",
@@ -256,6 +260,11 @@ source_paths = [
     "jobs/cards.py",
     "jobs/interactive_cards.py",
     "shared/confirmation.py",
+    "plans/journal.py",
 ]
-pytest_add_cli_args_test_selection = ["tests/unit/jobs/", "tests/unit/shared/"]
-also_copy = ["jobs/", "shared/", "tests/", "config.py", "bot/", "pyproject.toml"]
+pytest_add_cli_args_test_selection = [
+    "tests/unit/jobs/",
+    "tests/unit/shared/",
+    "tests/unit/plans/",
+]
+also_copy = ["jobs/", "shared/", "plans/", "tests/", "config.py", "bot/", "pyproject.toml"]

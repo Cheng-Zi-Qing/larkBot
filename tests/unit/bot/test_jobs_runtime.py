@@ -17,8 +17,10 @@ from bot import job_control, jobs_commands
 from bot.card_actions import CardAction
 from bot.jobs_runtime import JobsRuntime, install_sigterm_handler, start_jobs_runtime
 from jobs.model import Alert, AlertKind
+from plans import journal as plan_journal
 from shared.errors import InvariantError
 from tests.fakes.notifier import RecordingNotifier
+from tests.unit.plans.test_journal import CREATED, FakePlanDoc
 
 run_main: Callable[[], None] = bot.main
 
@@ -175,6 +177,37 @@ def test_started_runtime_installs_job_control_and_listens_for_buttons(
     assert job_control.installed() is None
 
 
+def test_started_runtime_prepares_the_plan_journal_and_shutdown_removes_it(
+    tmp_path: Path, no_real_plan_doc: FakePlanDoc
+) -> None:
+    runtime = start_jobs_runtime(environment(tmp_path), notifier=RecordingNotifier())
+    journal = plan_journal.installed()
+    runtime.shutdown()
+    assert runtime.plan_writer is not None
+    runtime.plan_writer.shutdown(wait=True)
+
+    assert journal is not None
+    assert [title for title, _ in no_real_plan_doc.created] == ["larkBot 执行计划"]
+    assert no_real_plan_doc.shared == [(CREATED.document_id, "ou_owner")]
+    assert journal.link() == CREATED.url
+    assert plan_journal.installed() is None
+
+
+def test_a_configured_plan_doc_is_used_instead_of_creating_one(
+    tmp_path: Path, no_real_plan_doc: FakePlanDoc
+) -> None:
+    configured = "https://x.feishu.cn/docx/mine"
+    env = {**environment(tmp_path), "PLAN_DOC": configured}
+
+    runtime = start_jobs_runtime(env, notifier=RecordingNotifier())
+    journal = plan_journal.installed()
+    runtime.shutdown()
+
+    assert journal is not None
+    assert journal.link() == configured
+    assert no_real_plan_doc.created == []
+
+
 def test_shutdown_stops_the_button_listener(tmp_path: Path) -> None:
     runtime = start_jobs_runtime(environment(tmp_path), notifier=RecordingNotifier())
     listener = MagicMock()
@@ -182,6 +215,23 @@ def test_shutdown_stops_the_button_listener(tmp_path: Path) -> None:
     replace(runtime, card_listener=listener).shutdown()
 
     listener.stop.assert_called_once_with()
+
+
+def test_the_plan_writer_is_released_even_when_the_listener_fails_to_stop(
+    tmp_path: Path,
+) -> None:
+    runtime = start_jobs_runtime(environment(tmp_path), notifier=RecordingNotifier())
+    listener = MagicMock()
+    listener.stop.side_effect = RuntimeError("socket gone")
+    writer = MagicMock()
+
+    with pytest.raises(RuntimeError, match="socket gone"):
+        replace(runtime, card_listener=listener, plan_writer=writer).shutdown()
+
+    writer.shutdown.assert_called_once_with(wait=False)
+    assert runtime.plan_writer is not None
+    runtime.plan_writer.shutdown(wait=True)
+    runtime.running.shutdown()
 
 
 def test_main_hands_each_event_line_to_the_inbox(
