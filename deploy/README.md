@@ -1,0 +1,86 @@
+# 部署到常开的 Mac
+
+larkBot 由 launchd 保活，label 是 `com.larkbot.agent`，日志在 `~/Library/Logs/larkbot.log`。所有脚本在 larkBot 仓库根目录执行。
+
+## 首次安装
+
+前提：已装 `uv` 和 `lark-cli`（`node` 没有只警告），`.env` 里填好 `OWNER_OPEN_ID` 和所选 provider 的 API key。
+
+```bash
+git switch main && git pull --ff-only
+deploy/install.sh --dry-run    # 只检查和渲染，不改动任何东西
+deploy/install.sh
+```
+
+安装脚本按顺序做：检查工具、拒绝在已跟踪文件有改动时继续（退出码 2，会列出文件）、检查 `.env`（缺项退出码 3）、`uv sync --frozen`、停掉 `scripts/ctl.sh` 启动的旧进程、渲染并安装 plist、`launchctl bootout` 再 `bootstrap`、打印状态和日志末尾。可以重复执行。
+
+`data/jobs.yaml` 不存在时调度器空跑，脚本不会替你创建，参考 `data/jobs.example.yaml`。
+
+装完后按 `docs/dev/smoke-deploy.md` 走一遍冒烟清单。
+
+## 本地扩展，升级不会覆盖
+
+这台机器上自己加的东西不要改仓库里已跟踪的文件，放进下面两处（都不进 git）：
+
+- `tools_custom/`：放工具模块。启动时在全部内置工具之后加载每个不以 `_` 开头的 `*.py`，模块里用 `tools.register(tools.ToolDef(...))` 注册。参考 `tools_custom/example.py.txt`。加载失败的模块会被跳过，日志里搜 `bot.custom_tool_failed`。目录位置用 `TOOLS_CUSTOM_DIR` 改
+- `personas_custom/rules.md`：存在时，内容追加在所有角色的基础规则之后。位置用 `PERSONA_RULES_FILE` 改
+
+已经直接改了已跟踪文件（例如包装脚本的 `evalcases_status` 工具）时，`install.sh` 和 `upgrade.sh` 会拒绝继续并列出文件。处理办法：把改动挪进 `tools_custom/`，再 `git checkout -- <文件>` 还原；或者提交到当前分支。
+
+## 升级
+
+```bash
+deploy/upgrade.sh
+```
+
+做的事：本地改动检查、`git pull --ff-only`、`uv sync --frozen`、`launchctl kickstart -k`、打印日志末尾。plist 模板本身有变化时（看发布说明），重新运行 `deploy/install.sh`。
+
+## 回滚
+
+```bash
+git checkout v<上一个版本>      # 例如 v0.2.0
+uv sync --frozen
+launchctl kickstart -k gui/$(id -u)/com.larkbot.agent
+```
+
+回滚后仓库处于 detached HEAD，`upgrade.sh` 的 `git pull` 会失败。恢复升级：`git switch main`。
+
+## 看日志、状态、停用
+
+```bash
+tail -f ~/Library/Logs/larkbot.log
+launchctl print gui/$(id -u)/com.larkbot.agent | grep -E 'state|pid|last exit'
+launchctl bootout gui/$(id -u)/com.larkbot.agent     # 停用；重新启用运行 deploy/install.sh
+```
+
+飞书消息没有回复时，在日志里搜 `bot.sender_rejected`，把里面的 sender_id 填进 `.env` 的 `OWNER_OPEN_ID`，再 kickstart。
+
+## 自监控（可选）
+
+在 healthchecks.io 建一个检查，周期 5 分钟、宽限 10 分钟，把 ping 地址写进 `.env` 的 `HEALTHCHECK_URL`，然后 `launchctl kickstart -k`。不配就关闭。调度循环每 5 分钟 ping 一次，ping 只带时间和来源 IP，不含任何内容；失败只记日志 `jobs.healthcheck_failed`。
+
+## 迁移两个现有 launchd 任务
+
+两个任务是 `com.evalcases.x-stats-refresh` 和 `com.evalcases.github-showcase`。建议先迁 X 数据刷新（Vercel 上有备份 cron），showcase 同步在 larkBot 稳定运行一周后再迁。
+
+1. 部署 larkBot，`data/jobs.yaml` 里把要迁的任务先设成 `enabled: false`
+2. 在那台 Mac 上停掉旧任务，plist 改名留作备份：
+
+   ```bash
+   launchctl bootout gui/$(id -u)/com.evalcases.x-stats-refresh
+   mv ~/Library/LaunchAgents/com.evalcases.x-stats-refresh.plist \
+      ~/Library/LaunchAgents/com.evalcases.x-stats-refresh.plist.bak
+   ```
+
+   showcase 同理，把名字换成 `com.evalcases.github-showcase`
+3. 在飞书里 `/resume x-stats-refresh`，再 `/run x-stats-refresh` 一次，确认成功
+4. 观察 24 小时，看第二天的日报
+5. 回滚：飞书里 `/pause` 对应任务，把 plist 改回原名再启动：
+
+   ```bash
+   mv ~/Library/LaunchAgents/com.evalcases.x-stats-refresh.plist.bak \
+      ~/Library/LaunchAgents/com.evalcases.x-stats-refresh.plist
+   launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.evalcases.x-stats-refresh.plist
+   ```
+
+两个任务在 `jobs.yaml` 里的 `command` 或 `shell` 要以那台 Mac 上 plist 的实际内容为准。迁移前把两个 plist 的内容贴出来核对，这一步还没做，本文不给具体的 YAML。

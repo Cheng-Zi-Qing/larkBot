@@ -50,6 +50,8 @@ llm.py  config.py  hooks.py  logger.py  web_tools.py  embedding.py  plan_tool.py
 jobs/           定时任务：领域、业务、端口、基础设施、组装（见下）
 shared/         Result、InvariantError
 scripts/        运维和手动冒烟脚本，加变异分数闸门 mutation_gate.py
+deploy/         launchd 模板和 install.sh、upgrade.sh（在常开的 Mac 上手动执行），见 deploy/README.md
+extensions.py   加载 tools_custom/ 里的本地工具、personas_custom/rules.md 里的角色规则（都不进 git）
 tests/unit/     单元测试，目录镜像源码
 tests/integration/  真实 SQLite、子进程、YAML 文件的测试
 tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任务来源）
@@ -71,6 +73,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 ```
 
   `jobs` 和 `shared` 不能导入 `bot`、`tools`、`memory`、`llm`、`agent`、`config` 等；领域层不碰 sqlite3、subprocess、asyncio、dotenv。`jobs.spec` 是外部输入的边界，用 ruamel.yaml 解析 YAML，这是计划里"领域只导入 pydantic 和 apscheduler"的一处偏离。APScheduler 3 没有类型标注，`jobs.schedule` 用 `importlib` 加载 `CronTrigger`，不加 mypy 覆盖
+- 本地扩展：`TOOLS_CUSTOM_DIR`（默认 `./tools_custom`）里的 `*.py` 在全部内置工具注册之后加载；`PERSONA_RULES_FILE`（默认 `./personas_custom/rules.md`）追加在基础规则之后。两处都在 `.gitignore` 里，部署脚本遇到已跟踪文件被改动会拒绝继续
 - 配置在启动时由 `config.validate()` 校验；`OWNER_OPEN_ID` 必填，jobs 的路径和线程数由 `jobs.settings.load_settings` 解析
 - 预期内的失败返回 `Result`，错误码格式 `模块.原因`；违反不变量抛 `InvariantError`。两者在 `shared/` 里，随第一个用到它们的 PR 落地
 - 时间、ID、随机数通过注入获得
@@ -126,6 +129,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 |---|---|
 | 单元测试 | `tests/unit/`，镜像源码目录 |
 | 集成测试 | `tests/integration/`，真实 SQLite、子进程（echo、sleep、env）、YAML 文件，用 `tmp_path`；不发真实飞书消息 |
+| 部署脚本 | `tests/integration/deploy/`：tmp 里的临时 git 仓库，PATH 前面放假的 uv、lark-cli、launchctl 和 ctl（`LARKBOT_CTL`），用 `plutil -lint` 检查渲染出的 plist；绝不调用真实的 launchctl 和 ctl.sh |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
 | 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
 | 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 2 后是 47），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
