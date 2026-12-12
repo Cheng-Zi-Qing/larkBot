@@ -11,10 +11,11 @@ from jobs.model import AlertKind, RunStatus, RunTrigger
 from jobs.service import JobsService
 from jobs.spec import JobSpec
 from shared.result import Err, Ok
-from tests.builders import T0, build_job, build_run_at
+from tests.builders import T0, build_job, build_run, build_run_at
 from tests.fakes.clock import FakeClock
 from tests.fakes.history import InMemoryRunHistory
 from tests.fakes.notifier import RecordingNotifier
+from tests.fakes.process_groups import RecordingProcessGroups
 from tests.fakes.runner import ScriptedCommandRunner
 from tests.fakes.source import InMemoryJobsSource
 from tests.fakes.state import InMemoryStateStore
@@ -31,6 +32,7 @@ class Harness:
     runner: ScriptedCommandRunner
     source: InMemoryJobsSource
     state: InMemoryStateStore
+    groups: RecordingProcessGroups
     deferred: list[Callable[[], object]]
 
     def run_deferred(self) -> None:
@@ -48,6 +50,7 @@ def build_harness(*jobs: JobSpec, now: datetime = T0, timezone: str = "UTC") -> 
     notifier = RecordingNotifier()
     runner = ScriptedCommandRunner(clock)
     state = InMemoryStateStore()
+    groups = RecordingProcessGroups()
     source = InMemoryJobsSource(*(jobs or (build_job(),)), timezone=timezone)
     deferred: list[Callable[[], object]] = []
     ids = count(1)
@@ -57,11 +60,12 @@ def build_harness(*jobs: JobSpec, now: datetime = T0, timezone: str = "UTC") -> 
         notifier=notifier,
         runner=runner,
         state=state,
+        process_groups=groups,
         clock=clock,
         new_run_id=lambda: f"run-{next(ids)}",
         submit=deferred.append,
     )
-    return Harness(service, clock, history, notifier, runner, source, state, deferred)
+    return Harness(service, clock, history, notifier, runner, source, state, groups, deferred)
 
 
 def run_ok(harness: Harness, job_id: str = "job-a") -> None:
@@ -310,12 +314,21 @@ def rebuild_after_history(old: Harness) -> Harness:
         notifier=old.notifier,
         runner=old.runner,
         state=old.state,
+        process_groups=old.groups,
         clock=old.clock,
         new_run_id=lambda: f"boot-{next(ids)}",
         submit=deferred.append,
     )
     return Harness(
-        service, old.clock, old.history, old.notifier, old.runner, old.source, old.state, deferred
+        service,
+        old.clock,
+        old.history,
+        old.notifier,
+        old.runner,
+        old.source,
+        old.state,
+        old.groups,
+        deferred,
     )
 
 
@@ -486,13 +499,28 @@ def test_skip_record_has_a_fresh_run_id_and_no_output() -> None:
     assert run.started_at == T0
 
 
-def test_stall_baseline_is_the_recorded_last_success_even_on_the_first_check() -> None:
+def test_first_sighting_of_a_job_never_alerts_even_if_its_last_success_is_old() -> None:
     harness = build_harness(stalled_job(), now=T0 + 10 * HOUR)
     harness.history.save(build_run_at(T0, run_id="old", status=RunStatus.OK))
 
     harness.service.check_stalls(harness.clock.now())
+    assert harness.notifier.sent == []
 
+    harness.service.check_stalls(harness.clock.now() + timedelta(hours=3, minutes=1))
     assert harness.kinds() == [AlertKind.STALLED]
+
+
+def test_resuming_a_paused_job_restarts_its_stall_clock() -> None:
+    harness = build_harness(stalled_job())
+    harness.service.check_stalls(harness.clock.now())
+    harness.service.pause("job-a")
+    harness.clock.advance(timedelta(hours=10))
+    harness.service.check_stalls(harness.clock.now())
+
+    harness.service.resume("job-a")
+    harness.service.check_stalls(harness.clock.now())
+
+    assert harness.notifier.sent == []
 
 
 def test_each_job_gets_its_own_first_seen_baseline() -> None:
@@ -567,7 +595,7 @@ def test_run_now_on_a_running_job_explains_why() -> None:
 
     run_ok(harness)
 
-    assert replies == [Err("jobs.already_running", "job-a 正在运行，等它跑完再试")]
+    assert replies == [Err("jobs.already_running", "job-a 正在运行，跳过")]
 
 
 def test_failed_alert_delivery_is_logged_with_kind_and_code(
@@ -591,3 +619,221 @@ def test_heartbeat_is_persisted_at_most_once_a_minute() -> None:
 
     harness.service.beat(T0 + timedelta(seconds=60))
     assert harness.state.get("heartbeat_at") == (T0 + timedelta(seconds=60)).isoformat()
+
+
+def test_a_job_can_be_claimed_by_only_one_runner_at_a_time() -> None:
+    harness = build_harness()
+
+    assert harness.service.try_claim("job-a") is True
+    assert harness.service.try_claim("job-a") is False
+    assert harness.service.is_running("job-a") is True
+
+    harness.service.release("job-a")
+
+    assert harness.service.try_claim("job-a") is True
+
+
+def test_a_queued_manual_run_blocks_a_second_one_until_it_finishes() -> None:
+    harness = build_harness()
+
+    first = harness.service.run_now("job-a")
+    second = harness.service.run_now("job-a")
+
+    assert isinstance(first, Ok)
+    assert second == Err("jobs.already_running", "job-a 正在运行，跳过")
+    harness.run_deferred()
+    assert isinstance(harness.service.run_now("job-a"), Ok)
+
+
+def test_run_job_without_a_claim_is_refused_while_the_job_is_claimed() -> None:
+    harness = build_harness()
+    harness.service.try_claim("job-a")
+
+    result = harness.service.run_job("job-a", trigger=RunTrigger.SCHEDULE, scheduled_at=T0)
+
+    assert isinstance(result, Err)
+    assert result.code == "jobs.already_running"
+    assert harness.runner.calls == []
+
+
+def test_the_claim_is_released_after_the_run() -> None:
+    harness = build_harness()
+
+    run_ok(harness)
+
+    assert harness.service.try_claim("job-a") is True
+
+
+def test_a_running_row_is_stored_with_its_process_group_while_the_command_runs() -> None:
+    harness = build_harness()
+    seen: list[tuple[RunStatus, int | None]] = []
+    harness.runner.during_run = lambda: seen.extend(
+        (entry.run.status, entry.process_group_id) for entry in harness.history.running_runs()
+    )
+
+    run_ok(harness)
+
+    assert seen == [(RunStatus.RUNNING, 5001)]
+    assert harness.history.running_runs() == []
+
+
+def test_an_exception_in_the_runner_becomes_a_crashed_run_and_an_alert() -> None:
+    harness = build_harness()
+    harness.runner.error = RuntimeError("disk full")
+
+    result = harness.service.run_job("job-a", trigger=RunTrigger.SCHEDULE, scheduled_at=T0)
+
+    assert isinstance(result, Ok)
+    assert result.value.status is RunStatus.CRASHED
+    assert "RuntimeError: disk full" in result.value.output_tail
+    assert harness.kinds() == [AlertKind.FAILURE]
+    assert harness.service.try_claim("job-a") is True
+
+
+def test_runs_killed_by_shutdown_are_saved_as_interrupted_without_alerts() -> None:
+    harness = build_harness()
+    harness.runner.during_run = harness.service.interrupt_running
+
+    run_ok(harness)
+
+    [run] = harness.history.runs
+    assert run.status is RunStatus.CRASHED
+    assert run.output_tail.startswith("larkBot 退出时中断")
+    assert harness.groups.terminated == [5001]
+    assert harness.notifier.sent == []
+
+
+def test_shutdown_writes_a_final_heartbeat() -> None:
+    harness = build_harness()
+    harness.service.beat(T0)
+    harness.clock.advance(timedelta(seconds=5))
+
+    harness.service.interrupt_running()
+
+    assert harness.state.get("heartbeat_at") == (T0 + timedelta(seconds=5)).isoformat()
+
+
+def leave_orphan(harness: Harness, *, scheduled_at: datetime = T0) -> None:
+    harness.history.save_running(
+        build_run(
+            run_id="orphan",
+            status=RunStatus.RUNNING,
+            exit_code=None,
+            output_tail="partial output",
+            scheduled_at=scheduled_at,
+            started_at=T0,
+            finished_at=T0,
+        ),
+        process_group_id=777,
+    )
+
+
+def test_recovery_kills_leftover_process_groups_and_marks_the_runs_crashed() -> None:
+    harness = build_harness(now=T0 + HOUR)
+    leave_orphan(harness)
+
+    harness.service.recover_interrupted()
+
+    assert harness.groups.terminated == [777]
+    [run] = harness.history.runs
+    assert run.status is RunStatus.CRASHED
+    assert run.output_tail.startswith("larkBot 重启时中断")
+    assert "partial output" in run.output_tail
+    assert run.scheduled_at == T0
+    assert run.started_at == T0
+    assert harness.history.running_runs() == []
+
+
+def test_recovery_with_nothing_left_over_does_nothing() -> None:
+    harness = build_harness()
+
+    harness.service.recover_interrupted()
+
+    assert harness.groups.terminated == []
+    assert harness.history.runs == []
+
+
+def test_interrupted_runs_are_listed_in_the_next_startup_notice_once() -> None:
+    harness = build_harness(now=T0 + HOUR)
+    leave_orphan(harness)
+    harness.service.recover_interrupted()
+
+    harness.service.startup_notice("0.2.0")
+
+    assert "job-a" in harness.notifier.sent[0].text
+    assert "中断" in harness.notifier.sent[0].text
+    harness.clock.advance(timedelta(hours=1))
+    harness.service.startup_notice("0.2.0")
+    assert "中断" not in harness.notifier.sent[1].text
+
+
+def test_shutdown_interruptions_also_reach_the_next_startup_notice() -> None:
+    harness = build_harness()
+    harness.runner.during_run = harness.service.interrupt_running
+    run_ok(harness)
+
+    restarted = rebuild_after_history(harness)
+    restarted.service.startup_notice("0.2.0")
+
+    assert "job-a" in restarted.notifier.sent[0].text
+
+
+def test_startup_notice_is_sent_at_most_once_every_thirty_minutes() -> None:
+    harness = build_harness()
+    harness.service.startup_notice("0.2.0")
+    harness.clock.advance(timedelta(minutes=29, seconds=59))
+
+    rebuild_after_history(harness).service.startup_notice("0.2.0")
+
+    assert harness.kinds() == [AlertKind.STARTUP]
+
+
+def test_suppressed_restarts_are_counted_in_the_next_notice() -> None:
+    harness = build_harness()
+    harness.service.startup_notice("0.2.0")
+    for _ in range(2):
+        harness.clock.advance(timedelta(minutes=5))
+        rebuild_after_history(harness).service.startup_notice("0.2.0")
+    harness.clock.advance(timedelta(minutes=30))
+
+    rebuild_after_history(harness).service.startup_notice("0.2.0")
+    harness.clock.advance(timedelta(minutes=31))
+    rebuild_after_history(harness).service.startup_notice("0.2.0")
+
+    assert [alert.kind for alert in harness.notifier.sent] == [AlertKind.STARTUP] * 3
+    assert "期间重启 2 次" in harness.notifier.sent[1].text
+    assert "期间重启" not in harness.notifier.sent[2].text
+
+
+def test_a_failed_startup_notice_does_not_start_the_quiet_period() -> None:
+    harness = build_harness()
+    harness.notifier.failing = True
+    harness.service.startup_notice("0.2.0")
+    harness.notifier.failing = False
+
+    rebuild_after_history(harness).service.startup_notice("0.2.0")
+
+    assert harness.kinds() == [AlertKind.STARTUP]
+
+
+def test_the_daily_digest_is_not_repeated_after_a_restart() -> None:
+    harness = build_harness(now=datetime(2026, 12, 11, 9, 30, tzinfo=UTC))
+    harness.service.maybe_send_digest(harness.clock.now())
+
+    rebuild_after_history(harness).service.maybe_send_digest(harness.clock.now() + HOUR)
+
+    assert harness.kinds() == [AlertKind.DIGEST]
+
+
+def test_a_stall_alert_is_not_repeated_after_a_restart() -> None:
+    harness = build_harness(stalled_job())
+    harness.service.check_stalls(harness.clock.now())
+    harness.clock.advance(timedelta(hours=4))
+    harness.service.check_stalls(harness.clock.now())
+
+    restarted = rebuild_after_history(harness)
+    restarted.service.check_stalls(restarted.clock.now())
+    restarted.clock.advance(timedelta(hours=4))
+    restarted.service.check_stalls(restarted.clock.now())
+
+    assert harness.kinds() == [AlertKind.STALLED]

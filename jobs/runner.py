@@ -5,7 +5,7 @@ import contextlib
 import os
 import signal
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import IO
@@ -40,13 +40,18 @@ class SubprocessCommandRunner:
         self._shell_path = shell_path
 
     def run(
-        self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime
+        self,
+        job: JobSpec,
+        *,
+        run_id: str,
+        trigger: RunTrigger,
+        scheduled_at: datetime,
+        on_start: Callable[[int], None],
     ) -> RunRecord:
         started_at = self._clock.now()
         job_log_dir = self._log_dir / job.id
-        job_log_dir.mkdir(parents=True, exist_ok=True)
         status, exit_code, output_tail = asyncio.run(
-            self._execute(job, log_path=job_log_dir / f"{run_id}{LOG_SUFFIX}")
+            self._execute(job, log_path=job_log_dir / f"{run_id}{LOG_SUFFIX}", on_start=on_start)
         )
         _remove_expired_logs(job_log_dir, now=self._clock.now())
         return RunRecord(
@@ -61,7 +66,23 @@ class SubprocessCommandRunner:
             output_tail=output_tail,
         )
 
-    async def _execute(self, job: JobSpec, *, log_path: Path) -> tuple[RunStatus, int | None, str]:
+    async def _execute(
+        self, job: JobSpec, *, log_path: Path, on_start: Callable[[int], None]
+    ) -> tuple[RunStatus, int | None, str]:
+        env_file = _expand(job.env_file)
+        if env_file is not None and not Path(env_file).is_file():
+            return RunStatus.CRASHED, None, f"env_file not found: {env_file}"
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_file = log_path.open("wb")
+        except OSError as error:
+            return RunStatus.CRASHED, None, _describe(error)
+        with log_file:
+            return await self._spawn_and_wait(job, log_file=log_file, on_start=on_start)
+
+    async def _spawn_and_wait(
+        self, job: JobSpec, *, log_file: IO[bytes], on_start: Callable[[int], None]
+    ) -> tuple[RunStatus, int | None, str]:
         try:
             process = await asyncio.create_subprocess_exec(
                 *self._argv(job),
@@ -74,12 +95,17 @@ class SubprocessCommandRunner:
             )
         except OSError as error:
             return RunStatus.CRASHED, None, _describe(error)
+        try:
+            on_start(process.pid)
+        except Exception as error:
+            _signal_group(process.pid, signal.SIGKILL)
+            await process.wait()
+            return RunStatus.CRASHED, None, _describe(error)
         tail = _TailBuffer()
-        with log_path.open("wb") as log_file:
-            pump = asyncio.create_task(_pump_output(process.stdout, log_file, tail))
-            status, exit_code = await _wait(process, job.timeout)
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(pump, PUMP_JOIN_SECONDS)
+        pump = asyncio.create_task(_pump_output(process.stdout, log_file, tail))
+        status, exit_code = await _wait(process, job.timeout)
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(pump, PUMP_JOIN_SECONDS)
         return status, exit_code, tail.text()
 
     def _argv(self, job: JobSpec) -> list[str]:
@@ -163,5 +189,5 @@ def _expand(path: str | None) -> str | None:
     return os.path.expanduser(path)
 
 
-def _describe(error: OSError) -> str:
+def _describe(error: Exception) -> str:
     return f"{type(error).__name__}: {error}"

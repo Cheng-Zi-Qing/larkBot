@@ -21,6 +21,7 @@ MISFIRE_GRACE = timedelta(minutes=10)
 @dataclass(frozen=True)
 class _Cursor:
     schedule: Schedule
+    timezone: str
     due: datetime
 
 
@@ -65,13 +66,15 @@ class SchedulerLoop:
 
     def _advance(self, job: JobSpec, *, now: datetime, timezone: str) -> None:
         cursor = self._cursors.get(job.id)
-        if cursor is None or cursor.schedule != job.schedule:
+        if cursor is None or cursor.schedule != job.schedule or cursor.timezone != timezone:
             cursor = self._start_cursor(job, now=now, timezone=timezone)
         last_due: datetime | None = None
         while cursor.due <= now:
             last_due = cursor.due
             cursor = _Cursor(
-                job.schedule, next_fire(job.schedule, after=cursor.due, timezone=timezone)
+                job.schedule,
+                timezone,
+                next_fire(job.schedule, after=cursor.due, timezone=timezone),
             )
         self._cursors[job.id] = cursor
         if last_due is not None:
@@ -80,18 +83,30 @@ class SchedulerLoop:
     def _start_cursor(self, job: JobSpec, *, now: datetime, timezone: str) -> _Cursor:
         last_scheduled = None if self._first_tick_done else self._history.last_scheduled_at(job.id)
         base = last_scheduled or now
-        return _Cursor(job.schedule, next_fire(job.schedule, after=base, timezone=timezone))
+        return _Cursor(
+            job.schedule, timezone, next_fire(job.schedule, after=base, timezone=timezone)
+        )
 
     def _fire(self, job: JobSpec, *, due: datetime, now: datetime) -> None:
-        if self._service.is_running(job.id):
+        if not self._service.try_claim(job.id):
             self._service.record_skip(job, status=RunStatus.SKIPPED_OVERLAP, scheduled_at=due)
-        elif now - due <= MISFIRE_GRACE:
-            lateness = now - due
-            trigger = (
-                RunTrigger.CATCHUP
-                if lateness > timedelta(seconds=self._tick_seconds)
-                else RunTrigger.SCHEDULE
-            )
-            self._submit(lambda: self._service.run_job(job.id, trigger=trigger, scheduled_at=due))
-        else:
+            return
+        lateness = now - due
+        if lateness > MISFIRE_GRACE:
+            self._service.release(job.id)
             self._service.record_skip(job, status=RunStatus.MISSED, scheduled_at=due)
+            return
+        trigger = (
+            RunTrigger.CATCHUP
+            if lateness > timedelta(seconds=self._tick_seconds)
+            else RunTrigger.SCHEDULE
+        )
+        try:
+            self._submit(
+                lambda: self._service.run_job(
+                    job.id, trigger=trigger, scheduled_at=due, claimed=True
+                )
+            )
+        except Exception:
+            self._service.release(job.id)
+            raise

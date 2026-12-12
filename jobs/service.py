@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from collections.abc import Callable
@@ -7,14 +8,22 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from jobs.model import Alert, AlertKind, RunRecord, RunStatus, RunTrigger
+from jobs.model import OUTPUT_TAIL_BYTES, Alert, AlertKind, RunRecord, RunStatus, RunTrigger
 from jobs.policy import (
     build_digest,
     build_startup_notice,
     decide_run_alerts,
     decide_stall_alert,
 )
-from jobs.ports import Clock, CommandRunner, JobsSource, Notifier, RunHistory, StateStore
+from jobs.ports import (
+    Clock,
+    CommandRunner,
+    JobsSource,
+    Notifier,
+    ProcessGroups,
+    RunHistory,
+    StateStore,
+)
 from jobs.spec import JobSpec
 from jobs.views import render_job_detail, render_job_list, render_run_output
 from shared.result import Err, Ok, Result
@@ -26,6 +35,14 @@ JOB_DETAIL_RUNS = 10
 LOGS_REPLY_LINES = 60
 DIGEST_WINDOW = timedelta(hours=24)
 HEARTBEAT_KEY = "heartbeat_at"
+LAST_DIGEST_DAY_KEY = "last_digest_day"
+STALL_ALERTED_KEY = "stall_alerted"
+LAST_STARTUP_NOTICE_KEY = "last_startup_notice_at"
+SUPPRESSED_RESTARTS_KEY = "suppressed_restarts"
+INTERRUPTED_KEY = "interrupted_runs"
+STARTUP_NOTICE_INTERVAL = timedelta(minutes=30)
+INTERRUPTED_ON_SHUTDOWN = "larkBot 退出时中断"
+INTERRUPTED_ON_RESTART = "larkBot 重启时中断"
 HEARTBEAT_INTERVAL = timedelta(minutes=1)
 
 
@@ -38,6 +55,7 @@ class JobsService:
         notifier: Notifier,
         runner: CommandRunner,
         state: StateStore,
+        process_groups: ProcessGroups,
         clock: Clock,
         new_run_id: Callable[[], str],
         submit: Callable[[Callable[[], object]], object],
@@ -47,14 +65,16 @@ class JobsService:
         self._notifier = notifier
         self._runner = runner
         self._state = state
+        self._process_groups = process_groups
         self._clock = clock
         self._new_run_id = new_run_id
         self._submit = submit
         self._lock = threading.Lock()
-        self._running: set[str] = set()
-        self._stall_alerted: set[str] = set()
-        self._first_seen: dict[str, datetime] = {}
-        self._digest_days: set[str] = set()
+        self._claimed: set[str] = set()
+        self._active_groups: dict[str, int] = {}
+        self._interrupted_run_ids: set[str] = set()
+        self._stall_alerted: set[str] = set(_load_list(state.get(STALL_ALERTED_KEY)))
+        self._enabled_since: dict[str, datetime] = {}
         self._booted_at = clock.now()
         self._previous_activity = _parse_moment(state.get(HEARTBEAT_KEY))
         self._last_beat: datetime | None = None
@@ -65,9 +85,20 @@ class JobsService:
         self._state.set(HEARTBEAT_KEY, now.isoformat())
         self._last_beat = now
 
+    def try_claim(self, job_id: str) -> bool:
+        with self._lock:
+            if job_id in self._claimed:
+                return False
+            self._claimed.add(job_id)
+            return True
+
+    def release(self, job_id: str) -> None:
+        with self._lock:
+            self._claimed.discard(job_id)
+
     def is_running(self, job_id: str) -> bool:
         with self._lock:
-            return job_id in self._running
+            return job_id in self._claimed
 
     def run_job(
         self,
@@ -76,24 +107,40 @@ class JobsService:
         trigger: RunTrigger,
         scheduled_at: datetime,
         run_id: str | None = None,
+        claimed: bool = False,
     ) -> Result[RunRecord]:
         found = self._find_job(job_id)
         if isinstance(found, Err):
+            if claimed:
+                self.release(job_id)
             return found
-        run = self._execute(
-            found.value,
-            run_id=run_id or self._new_run_id(),
-            trigger=trigger,
-            scheduled_at=scheduled_at,
-        )
-        previous = self._history.recent(job_id, limit=HISTORY_WINDOW)
-        self._history.save(run)
-        if run.status is RunStatus.OK:
-            self._stall_alerted.discard(job_id)
-        self._send_all(
-            decide_run_alerts(run, previous=previous, job=_effective_job(found.value, trigger))
-        )
-        return Ok(run)
+        if not claimed and not self.try_claim(job_id):
+            return Err("jobs.already_running", f"{job_id} 正在运行，跳过")
+        try:
+            return Ok(
+                self._run_claimed(
+                    found.value,
+                    run_id=run_id or self._new_run_id(),
+                    trigger=trigger,
+                    scheduled_at=scheduled_at,
+                )
+            )
+        finally:
+            self.release(job_id)
+
+    def interrupt_running(self) -> None:
+        with self._lock:
+            active = dict(self._active_groups)
+            self._interrupted_run_ids.update(active)
+        self._process_groups.terminate(list(active.values()))
+        self._state.set(HEARTBEAT_KEY, self._clock.now().isoformat())
+
+    def recover_interrupted(self) -> None:
+        leftovers = self._history.running_runs()
+        groups = [entry.process_group_id for entry in leftovers if entry.process_group_id]
+        self._process_groups.terminate(groups)
+        for entry in leftovers:
+            self._save_interrupted(entry.run, marker=INTERRUPTED_ON_RESTART)
 
     def record_skip(self, job: JobSpec, *, status: RunStatus, scheduled_at: datetime) -> None:
         now = self._clock.now()
@@ -114,26 +161,30 @@ class JobsService:
 
     def check_stalls(self, now: datetime) -> None:
         for job in self._source.current().jobs:
-            baseline = self._history.last_success_at(job.id) or self._first_seen.setdefault(
-                job.id, now
-            )
+            if not job.enabled:
+                self._enabled_since.pop(job.id, None)
+                self._forget_stall(job.id)
+                continue
+            enabled_since = self._enabled_since.setdefault(job.id, now)
+            last_success = self._history.last_success_at(job.id)
             alert = decide_stall_alert(
                 job,
-                last_success_at=baseline,
+                last_success_at=max(last_success, enabled_since) if last_success else enabled_since,
                 stalled_since_alerted=job.id in self._stall_alerted,
                 now=now,
             )
             if alert and self._send(alert):
                 self._stall_alerted.add(job.id)
+                self._save_stalls()
 
     def maybe_send_digest(self, now: datetime) -> None:
         jobs_file = self._source.current()
         local_now = now.astimezone(ZoneInfo(jobs_file.timezone))
         day = local_now.date().isoformat()
-        if local_now.time() < jobs_file.digest_at or day in self._digest_days:
+        if local_now.time() < jobs_file.digest_at or self._state.get(LAST_DIGEST_DAY_KEY) == day:
             return
         if self._send(self._digest(now)):
-            self._digest_days.add(day)
+            self._state.set(LAST_DIGEST_DAY_KEY, day)
 
     def digest_now(self) -> Result[str]:
         digest = self._digest(self._clock.now())
@@ -145,17 +196,27 @@ class JobsService:
         return sent if isinstance(sent, Err) else Ok("日报已发送")
 
     def startup_notice(self, version: str) -> None:
+        now = self._clock.now()
+        last_notice = _parse_moment(self._state.get(LAST_STARTUP_NOTICE_KEY))
+        restarts = int(self._state.get(SUPPRESSED_RESTARTS_KEY) or 0)
+        if last_notice is not None and now - last_notice < STARTUP_NOTICE_INTERVAL:
+            self._state.set(SUPPRESSED_RESTARTS_KEY, str(restarts + 1))
+            return
         missed = [
             run for run in self._history.since(self._booted_at) if run.status is RunStatus.MISSED
         ]
-        self._send(
-            build_startup_notice(
-                version=version,
-                started_at=self._clock.now(),
-                last_stop_at=self._previous_activity,
-                missed=missed,
-            )
+        notice = build_startup_notice(
+            version=version,
+            started_at=now,
+            last_stop_at=self._previous_activity,
+            missed=missed,
+            interrupted=_load_list(self._state.get(INTERRUPTED_KEY)),
+            restarts=restarts,
         )
+        if self._send(notice):
+            self._state.set(LAST_STARTUP_NOTICE_KEY, now.isoformat())
+            self._state.set(SUPPRESSED_RESTARTS_KEY, "0")
+            self._state.set(INTERRUPTED_KEY, json.dumps([]))
 
     def report_invalid_config(self, error: Err) -> None:
         self._send(
@@ -175,7 +236,7 @@ class JobsService:
             if (runs := self._history.recent(job.id, limit=1))
         }
         with self._lock:
-            running = frozenset(self._running)
+            running = frozenset(self._claimed)
         return render_job_list(
             jobs_file, last_runs=last_runs, running_job_ids=running, now=self._clock.now()
         )
@@ -212,27 +273,142 @@ class JobsService:
         found = self._find_job(job_id)
         if isinstance(found, Err):
             return found
-        if self.is_running(job_id):
-            return Err("jobs.already_running", f"{job_id} 正在运行，等它跑完再试")
+        if not self.try_claim(job_id):
+            return Err("jobs.already_running", f"{job_id} 正在运行，跳过")
         run_id = self._new_run_id()
         scheduled_at = self._clock.now()
-        self._submit(
-            lambda: self.run_job(
-                job_id, trigger=RunTrigger.MANUAL, scheduled_at=scheduled_at, run_id=run_id
+        try:
+            self._submit(
+                lambda: self.run_job(
+                    job_id,
+                    trigger=RunTrigger.MANUAL,
+                    scheduled_at=scheduled_at,
+                    run_id=run_id,
+                    claimed=True,
+                )
             )
-        )
+        except Exception:
+            self.release(job_id)
+            raise
         return Ok(f"已开始 {found.value.name}，run_id={run_id}")
 
-    def _execute(
+    def _run_claimed(
         self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime
     ) -> RunRecord:
-        with self._lock:
-            self._running.add(job.id)
+        started_at = self._clock.now()
         try:
-            return self._runner.run(job, run_id=run_id, trigger=trigger, scheduled_at=scheduled_at)
-        finally:
-            with self._lock:
-                self._running.discard(job.id)
+            run = self._runner.run(
+                job,
+                run_id=run_id,
+                trigger=trigger,
+                scheduled_at=scheduled_at,
+                on_start=lambda group_id: self._note_started(
+                    job,
+                    run_id=run_id,
+                    trigger=trigger,
+                    scheduled_at=scheduled_at,
+                    group_id=group_id,
+                ),
+            )
+        except Exception as error:
+            logger.exception("jobs.run_crashed job=%s run=%s", job.id, run_id)
+            run = self._crashed(
+                job,
+                run_id=run_id,
+                trigger=trigger,
+                scheduled_at=scheduled_at,
+                started_at=started_at,
+                reason=f"{type(error).__name__}: {error}",
+            )
+        with self._lock:
+            self._active_groups.pop(run_id, None)
+            interrupted = run_id in self._interrupted_run_ids
+        if interrupted:
+            self._save_interrupted(run, marker=INTERRUPTED_ON_SHUTDOWN)
+            return run
+        previous = [
+            earlier
+            for earlier in self._history.recent(job.id, limit=HISTORY_WINDOW)
+            if earlier.run_id != run_id
+        ]
+        self._history.save(run)
+        if run.status is RunStatus.OK:
+            self._forget_stall(job.id)
+        self._send_all(decide_run_alerts(run, previous=previous, job=_effective_job(job, trigger)))
+        return run
+
+    def _note_started(
+        self,
+        job: JobSpec,
+        *,
+        run_id: str,
+        trigger: RunTrigger,
+        scheduled_at: datetime,
+        group_id: int,
+    ) -> None:
+        now = self._clock.now()
+        with self._lock:
+            self._active_groups[run_id] = group_id
+        self._history.save_running(
+            RunRecord(
+                run_id=run_id,
+                job_id=job.id,
+                trigger=trigger,
+                status=RunStatus.RUNNING,
+                scheduled_at=scheduled_at,
+                started_at=now,
+                finished_at=now,
+                exit_code=None,
+                output_tail="",
+            ),
+            process_group_id=group_id,
+        )
+
+    def _crashed(
+        self,
+        job: JobSpec,
+        *,
+        run_id: str,
+        trigger: RunTrigger,
+        scheduled_at: datetime,
+        started_at: datetime,
+        reason: str,
+    ) -> RunRecord:
+        return RunRecord(
+            run_id=run_id,
+            job_id=job.id,
+            trigger=trigger,
+            status=RunStatus.CRASHED,
+            scheduled_at=scheduled_at,
+            started_at=started_at,
+            finished_at=max(self._clock.now(), started_at),
+            exit_code=None,
+            output_tail=reason[-OUTPUT_TAIL_BYTES:],
+        )
+
+    def _save_interrupted(self, run: RunRecord, *, marker: str) -> None:
+        room = OUTPUT_TAIL_BYTES - len(marker.encode()) - 1
+        kept = run.output_tail.encode()[-room:].decode(errors="ignore")
+        self._history.save(
+            replace(
+                run,
+                status=RunStatus.CRASHED,
+                exit_code=None,
+                finished_at=max(self._clock.now(), run.started_at),
+                output_tail=f"{marker}\n{kept}",
+            )
+        )
+        interrupted = _load_list(self._state.get(INTERRUPTED_KEY))
+        interrupted.append(f"{run.job_id} ({run.run_id})")
+        self._state.set(INTERRUPTED_KEY, json.dumps(interrupted))
+
+    def _forget_stall(self, job_id: str) -> None:
+        if job_id in self._stall_alerted:
+            self._stall_alerted.discard(job_id)
+            self._save_stalls()
+
+    def _save_stalls(self) -> None:
+        self._state.set(STALL_ALERTED_KEY, json.dumps(sorted(self._stall_alerted)))
 
     def _find_job(self, job_id: str) -> Result[JobSpec]:
         for job in self._source.current().jobs:
@@ -274,6 +450,10 @@ def _effective_job(job: JobSpec, trigger: RunTrigger) -> JobSpec:
         update={"on_success": True, "on_failure": True, "repeat_every": 1}
     )
     return job.model_copy(update={"notify": notify})
+
+
+def _load_list(text: str | None) -> list[str]:
+    return [str(item) for item in json.loads(text)] if text else []
 
 
 def _parse_moment(text: str | None) -> datetime | None:

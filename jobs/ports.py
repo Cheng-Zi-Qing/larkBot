@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Protocol
 
@@ -36,8 +37,18 @@ class Notifier(Protocol):
 
 class CommandRunner(Protocol):
     def run(
-        self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime
+        self,
+        job: JobSpec,
+        *,
+        run_id: str,
+        trigger: RunTrigger,
+        scheduled_at: datetime,
+        on_start: Callable[[int], None],
     ) -> RunRecord: ...
+
+
+class ProcessGroups(Protocol):
+    def terminate(self, process_group_ids: Sequence[int]) -> None: ...
 
 
 class JobsSource(Protocol):

@@ -12,6 +12,7 @@ from pathlib import Path
 from jobs.history import SqliteRunHistory
 from jobs.loop import SchedulerLoop
 from jobs.ports import Clock, Notifier
+from jobs.process_groups import PosixProcessGroups
 from jobs.runner import SubprocessCommandRunner
 from jobs.service import JobsService
 from jobs.settings import JobsSettings
@@ -21,6 +22,7 @@ from shared.errors import InvariantError
 from shared.result import Err
 
 SHUTDOWN_JOIN_SECONDS = 5
+TERMINATE_GRACE_SECONDS = 3.0
 PYPROJECT_PATH = Path(__file__).resolve().parent.parent / "pyproject.toml"
 
 
@@ -39,7 +41,8 @@ class RunningJobs:
     def shutdown(self) -> None:
         self.stop.set()
         self.thread.join(SHUTDOWN_JOIN_SECONDS)
-        self.executor.shutdown(wait=False, cancel_futures=True)
+        self.service.interrupt_running()
+        self.executor.shutdown(wait=True, cancel_futures=True)
 
 
 class _InvalidConfigRelay:
@@ -85,6 +88,7 @@ def start(
         history=history,
         notifier=notifier,
         state=SqliteStateStore(settings.db_path),
+        process_groups=PosixProcessGroups(grace_seconds=TERMINATE_GRACE_SECONDS),
         runner=SubprocessCommandRunner(
             log_dir=settings.log_dir, clock=clock, parent_env=parent_env
         ),
@@ -96,6 +100,7 @@ def start(
         source=source, history=history, service=service, clock=clock, submit=executor.submit
     )
     relay.attach(service)
+    service.recover_interrupted()
     loop.tick(clock.now())
     service.startup_notice(version)
     stop = threading.Event()

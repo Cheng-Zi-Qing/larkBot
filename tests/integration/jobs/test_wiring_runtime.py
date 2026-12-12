@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import os
+import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
-from jobs.model import AlertKind
+from jobs.history import SqliteRunHistory
+from jobs.model import AlertKind, RunRecord, RunStatus, RunTrigger
 from jobs.settings import JobsSettings
 from jobs.wiring import SystemClock, read_project_version, start
 from shared.result import Ok
@@ -118,3 +122,79 @@ def test_invalid_jobs_file_at_startup_is_reported_to_the_owner(tmp_path: Path) -
 
 def test_project_version_comes_from_pyproject() -> None:
     assert read_project_version().count(".") == 2
+
+
+SLEEPER_YAML = """\
+timezone: UTC
+jobs:
+  - id: sleeper
+    name: Sleeper
+    type: command
+    schedule: "0 3 1 1 *"
+    shell: "sleep 60"
+    timeout: 5m
+"""
+
+
+def test_shutdown_kills_running_jobs_and_returns_promptly(tmp_path: Path) -> None:
+    settings = build_settings(tmp_path)
+    settings.jobs_file.write_text(SLEEPER_YAML, encoding="utf-8")
+    runtime = start(
+        settings,
+        notifier=RecordingNotifier(),
+        clock=SystemClock(),
+        version="1",
+        parent_env={"PATH": "/usr/bin:/bin"},
+    )
+    assert isinstance(runtime.service.run_now("sleeper"), Ok)
+    observer = SqliteRunHistory(settings.db_path)
+    assert wait_until(lambda: len(observer.running_runs()) == 1)
+    begun = time.monotonic()
+
+    runtime.shutdown()
+
+    assert time.monotonic() - begun < 8
+    [run] = observer.recent("sleeper", limit=5)
+    assert run.status is RunStatus.CRASHED
+    assert run.output_tail.startswith("larkBot 退出时中断")
+    assert observer.running_runs() == []
+
+
+def test_start_kills_orphans_left_by_a_previous_process_and_reports_them(tmp_path: Path) -> None:
+    settings = build_settings(tmp_path)
+    orphan = os.posix_spawn("/bin/sleep", ["sleep", "60"], dict(os.environ), setsid=True)
+    threading.Thread(target=os.waitpid, args=(orphan, 0), daemon=True).start()
+    now = datetime.now(UTC)
+    SqliteRunHistory(settings.db_path).save_running(
+        RunRecord(
+            run_id="orphan-run",
+            job_id="say-hello",
+            trigger=RunTrigger.SCHEDULE,
+            status=RunStatus.RUNNING,
+            scheduled_at=now,
+            started_at=now,
+            finished_at=now,
+            exit_code=None,
+            output_tail="",
+        ),
+        process_group_id=orphan,
+    )
+    notifier = RecordingNotifier()
+
+    runtime = start(settings, notifier=notifier, clock=SystemClock(), version="1", parent_env={})
+    runtime.shutdown()
+
+    assert wait_until(lambda: _group_gone(orphan), seconds=5)
+    [run] = SqliteRunHistory(settings.db_path).recent("say-hello", limit=5)
+    assert run.status is RunStatus.CRASHED
+    assert run.output_tail.startswith("larkBot 重启时中断")
+    startup = next(alert for alert in notifier.sent if alert.kind is AlertKind.STARTUP)
+    assert "say-hello (orphan-run)" in startup.text
+
+
+def _group_gone(group_id: int) -> bool:
+    try:
+        os.killpg(group_id, 0)
+    except ProcessLookupError:
+        return True
+    return False

@@ -8,11 +8,14 @@ from jobs.model import RunRecord, RunStatus, RunTrigger
 from jobs.spec import JobSpec
 from tests.fakes.clock import FakeClock
 
+FAKE_PROCESS_GROUP_BASE = 5000
+
 
 class ScriptedCommandRunner:
     def __init__(self, clock: FakeClock) -> None:
         self._clock = clock
         self.during_run: Callable[[], None] = lambda: None
+        self.error: Exception | None = None
         self._outcomes: deque[tuple[RunStatus, str]] = deque()
         self.calls: list[tuple[str, str, RunTrigger]] = []
 
@@ -20,10 +23,19 @@ class ScriptedCommandRunner:
         self._outcomes.append((status, output))
 
     def run(
-        self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime
+        self,
+        job: JobSpec,
+        *,
+        run_id: str,
+        trigger: RunTrigger,
+        scheduled_at: datetime,
+        on_start: Callable[[int], None],
     ) -> RunRecord:
         self.calls.append((job.id, run_id, trigger))
+        on_start(FAKE_PROCESS_GROUP_BASE + len(self.calls))
         self.during_run()
+        if self.error is not None:
+            raise self.error
         status, output = self._outcomes.popleft() if self._outcomes else (RunStatus.OK, "")
         started = self._clock.now()
         return RunRecord(

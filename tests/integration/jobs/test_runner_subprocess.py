@@ -31,15 +31,26 @@ def build_runner(tmp_path: Path) -> SubprocessCommandRunner:
     )
 
 
-def execute(tmp_path: Path, run_id: str = "run-1", **job_fields: Any) -> RunRecord:
+def execute(
+    tmp_path: Path,
+    run_id: str = "run-1",
+    started: list[int] | None = None,
+    **job_fields: Any,
+) -> RunRecord:
     job_fields.setdefault("command", None)
     return build_runner(tmp_path).run(
-        build_job(**job_fields), run_id=run_id, trigger=RunTrigger.MANUAL, scheduled_at=T0
+        build_job(**job_fields),
+        run_id=run_id,
+        trigger=RunTrigger.MANUAL,
+        scheduled_at=T0,
+        on_start=(started if started is not None else []).append,
     )
 
 
-def execute_shell(tmp_path: Path, script: str, **job_fields: Any) -> RunRecord:
-    return execute(tmp_path, command=None, **{"shell": script}, **job_fields)
+def execute_shell(
+    tmp_path: Path, script: str, started: list[int] | None = None, **job_fields: Any
+) -> RunRecord:
+    return execute(tmp_path, started=started, command=None, **{"shell": script}, **job_fields)
 
 
 def test_successful_command_is_ok_with_its_output(tmp_path: Path) -> None:
@@ -163,3 +174,56 @@ def test_log_files_older_than_thirty_days_are_removed_after_a_run(tmp_path: Path
 
     assert not old.exists()
     assert recent.exists()
+
+
+def test_start_callback_reports_the_new_process_group_before_the_run_ends(tmp_path: Path) -> None:
+    started: list[int] = []
+
+    execute(tmp_path, started=started, command=("true",))
+
+    assert len(started) == 1
+    assert started[0] > 1
+
+
+def test_missing_env_file_crashes_the_run_without_starting_the_process(tmp_path: Path) -> None:
+    started: list[int] = []
+    marker = tmp_path / "ran"
+
+    run = execute_shell(
+        tmp_path, f"touch {marker}", started=started, env_file=str(tmp_path / "absent.env")
+    )
+
+    assert run.status is RunStatus.CRASHED
+    assert run.output_tail == f"env_file not found: {tmp_path / 'absent.env'}"
+    assert started == []
+    assert not marker.exists()
+
+
+def test_unwritable_log_location_crashes_the_run_without_starting_the_process(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "logs").write_text("a file where the log directory should be")
+    marker = tmp_path / "ran"
+    started: list[int] = []
+
+    run = execute_shell(tmp_path, f"touch {marker}", started=started)
+
+    assert run.status is RunStatus.CRASHED
+    assert started == []
+    assert not marker.exists()
+
+
+def test_failing_start_callback_kills_the_process_and_crashes_the_run(tmp_path: Path) -> None:
+    def refuse(process_group_id: int) -> None:
+        raise RuntimeError("database is locked")
+
+    run = build_runner(tmp_path).run(
+        build_job(command=("sleep", "30")),
+        run_id="run-1",
+        trigger=RunTrigger.MANUAL,
+        scheduled_at=T0,
+        on_start=refuse,
+    )
+
+    assert run.status is RunStatus.CRASHED
+    assert "database is locked" in run.output_tail

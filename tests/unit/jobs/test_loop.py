@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 from jobs.loop import MISFIRE_GRACE, SchedulerLoop
 from jobs.model import AlertKind, RunStatus, RunTrigger
-from jobs.schedule import IntervalSchedule
+from jobs.schedule import CronSchedule, IntervalSchedule
 from jobs.service import JobsService
 from jobs.spec import JobsFile, JobSpec
 from shared.result import Result
@@ -13,6 +13,7 @@ from tests.builders import build_job, build_run_at
 from tests.fakes.clock import FakeClock
 from tests.fakes.history import InMemoryRunHistory
 from tests.fakes.notifier import RecordingNotifier
+from tests.fakes.process_groups import RecordingProcessGroups
 from tests.fakes.runner import ScriptedCommandRunner
 from tests.fakes.source import InMemoryJobsSource
 from tests.fakes.state import InMemoryStateStore
@@ -30,6 +31,7 @@ class World:
         self.notifier = RecordingNotifier()
         self.runner = ScriptedCommandRunner(self.clock)
         self.state = InMemoryStateStore()
+        self.groups = RecordingProcessGroups()
         self.source = InMemoryJobsSource(*jobs, timezone="UTC")
         ids = iter(range(1, 1000))
         self.service = JobsService(
@@ -38,6 +40,7 @@ class World:
             notifier=self.notifier,
             runner=self.runner,
             state=self.state,
+            process_groups=self.groups,
             clock=self.clock,
             new_run_id=lambda: f"run-{next(ids)}",
             submit=lambda task: task(),
@@ -261,3 +264,48 @@ def test_every_tick_records_a_heartbeat() -> None:
     world.tick()
 
     assert world.state.get("heartbeat_at") == (NINE - MINUTE).isoformat()
+
+
+def test_an_interrupted_run_still_counts_as_the_handled_fire_after_a_restart() -> None:
+    world = World(hourly(), now=NINE + 5 * MINUTE)
+    world.history.save(
+        build_run_at(NINE, run_id="interrupted", status=RunStatus.CRASHED, output_tail="x")
+    )
+
+    world.tick()
+
+    assert world.runner.calls == []
+    assert [run.status for run in world.history.runs] == [RunStatus.CRASHED]
+
+
+def test_changing_only_the_timezone_resets_the_next_fire() -> None:
+    world = World(build_job(schedule=CronSchedule("0 9 * * *")), now=NINE - HOUR)
+    world.tick()
+    world.source.file = world.source.file.model_copy(update={"timezone": "Asia/Shanghai"})
+    world.clock.set(NINE)
+
+    world.tick()
+
+    assert world.runner.calls == []
+
+
+def test_a_fire_that_is_still_queued_blocks_the_next_fire_of_the_same_job() -> None:
+    world = World(hourly(), now=NINE - MINUTE)
+    queued: list[object] = []
+    loop = SchedulerLoop(
+        source=world.source,
+        history=world.history,
+        service=world.service,
+        clock=world.clock,
+        submit=queued.append,
+        tick_seconds=0.01,
+    )
+    loop.tick(world.clock.now())
+    world.clock.set(NINE)
+    loop.tick(world.clock.now())
+    world.clock.set(NINE + HOUR)
+
+    loop.tick(world.clock.now())
+
+    assert len(queued) == 1
+    assert world.statuses() == [RunStatus.SKIPPED_OVERLAP]

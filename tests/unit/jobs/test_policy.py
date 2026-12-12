@@ -359,3 +359,20 @@ def test_startup_notice_handles_first_start_without_missed_jobs() -> None:
     notice = build_startup_notice(version="0.2.0", started_at=T0, last_stop_at=None, missed=[])
 
     assert notice.text == "larkBot 已启动，版本 0.2.0，首次启动"
+
+
+def test_startup_notice_lists_interrupted_runs_and_counts_suppressed_restarts() -> None:
+    notice = build_startup_notice(
+        version="0.2.0",
+        started_at=T0,
+        last_stop_at=None,
+        missed=[],
+        interrupted=["job-a (run-1)"],
+        restarts=3,
+    )
+
+    assert notice.text == (
+        "larkBot 已启动，版本 0.2.0，首次启动\n"
+        "退出或重启时中断的任务：\n- job-a (run-1)\n"
+        "期间重启 3 次"
+    )

@@ -72,12 +72,19 @@ def build_startup_notice(
     started_at: datetime,
     last_stop_at: datetime | None,
     missed: Sequence[RunRecord],
+    interrupted: Sequence[str] = (),
+    restarts: int = 0,
 ) -> Alert:
     last_stop = f"上次退出 {last_stop_at.isoformat()}" if last_stop_at else "首次启动"
     lines = [f"larkBot 已启动，版本 {version}，{last_stop}"]
     if missed:
         lines.append("停机期间错过的任务：")
         lines += [f"- {run.job_id} 计划于 {run.scheduled_at.isoformat()}" for run in missed]
+    if interrupted:
+        lines.append("退出或重启时中断的任务：")
+        lines += [f"- {entry}" for entry in interrupted]
+    if restarts:
+        lines.append(f"期间重启 {restarts} 次")
     return Alert(
         kind=AlertKind.STARTUP,
         job_id=None,
