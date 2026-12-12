@@ -6,6 +6,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from jobs.settings import load_settings
+from shared.result import Err
+
 load_dotenv()
 
 # --- LLM Provider ---
@@ -153,6 +156,9 @@ def detect_persona_routing(user_message: str) -> str | None:
         return None
 
 
+# --- Owner (only this open_id may talk to the bot) ---
+OWNER_OPEN_ID = os.getenv("OWNER_OPEN_ID", "")
+
 # --- Bot settings ---
 MAX_HISTORY = int(os.getenv("MAX_HISTORY", "30"))
 LOG_DIR = Path(os.getenv("LOG_DIR", "./logs"))
@@ -195,4 +201,8 @@ def validate():
         sys.exit(1)
     if LLM_PROVIDER not in ("anthropic", "openai"):
         print(f"ERROR: Unknown LLM_PROVIDER: {LLM_PROVIDER}", file=sys.stderr)
+        sys.exit(1)
+    jobs_settings = load_settings(os.environ)
+    if isinstance(jobs_settings, Err):
+        print(f"ERROR: {jobs_settings.message}", file=sys.stderr)
         sys.exit(1)
