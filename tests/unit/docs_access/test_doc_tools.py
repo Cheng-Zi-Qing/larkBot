@@ -63,6 +63,12 @@ def updated(revision: int, *, new_blocks: Sequence[str] = (), count: int = 1) ->
     }
 
 
+def book_at(revision: int) -> RevisionBook:
+    book = RevisionBook()
+    book.remember(DOC, {"revision_id": revision})
+    return book
+
+
 def failed(message: str) -> dict[str, Any]:
     return {"ok": False, "error": {"type": "api", "message": message}}
 
@@ -160,7 +166,7 @@ def test_a_delete_without_a_block_count_is_a_success() -> None:
     output = edit_document(
         {"doc": DOC, "command": "block_delete", "block_id": "blk1"},
         docs=LarkDocs(run=ScriptedCli(reply)),
-        book=RevisionBook(),
+        book=book_at(5),
     )
 
     assert json.loads(output)["data"]["revision_id"] == 6
@@ -231,16 +237,41 @@ def test_an_edit_is_based_on_the_last_read_revision_and_read_back() -> None:
     assert book.revision_for(DOC) == 6
 
 
-def test_an_edit_without_a_previous_read_uses_the_latest_revision() -> None:
-    cli = ScriptedCli(updated(3, count=1))
+def test_an_edit_without_a_previous_read_is_based_on_the_current_revision() -> None:
+    outline = fetched("<h1>一</h1>", revision=3)
+    cli = ScriptedCli(outline, updated(4, count=1))
 
-    edit_document(
+    output = edit_document(
         {"doc": DOC, "command": "str_replace", "pattern": "旧", "content": "新"},
         docs=LarkDocs(run=cli),
         book=RevisionBook(),
+        new_write_id=lambda: "w1",
     )
 
-    assert "--revision-id" not in cli.calls[0]
+    assert cli.flag(0, "--scope") == "outline"
+    assert cli.flag(0, "--max-depth") == "1"
+    assert cli.flag(1, "--revision-id") == "3"
+    assert json.loads(output)["data"]["write"] == {
+        "write_id": "w1",
+        "doc": "doxcnABC",
+        "document_id": "doxcnABC",
+        "before_revision": 3,
+        "after_revision": 4,
+        "undoes": "",
+    }
+
+
+def test_an_edit_on_an_unreadable_revision_is_not_written() -> None:
+    cli = ScriptedCli({"ok": True, "data": {"document": {"content": "x"}}})
+
+    with pytest.raises(DocToolError, match="版本号"):
+        edit_document(
+            {"doc": DOC, "command": "append", "content": "<p>x</p>"},
+            docs=LarkDocs(run=cli),
+            book=RevisionBook(),
+        )
+
+    assert len(cli.calls) == 1
 
 
 def test_a_conflict_tells_the_agent_to_read_again() -> None:
@@ -280,7 +311,7 @@ def test_a_partial_write_is_a_failure() -> None:
         edit_document(
             {"doc": DOC, "command": "append", "content": "<p>x</p>"},
             docs=LarkDocs(run=ScriptedCli(reply)),
-            book=RevisionBook(),
+            book=book_at(5),
         )
 
 
@@ -289,13 +320,13 @@ def test_an_edit_that_changed_nothing_is_a_failure() -> None:
         edit_document(
             {"doc": DOC, "command": "str_replace", "pattern": "不存在", "content": "x"},
             docs=LarkDocs(run=ScriptedCli(updated(6, count=0))),
-            book=RevisionBook(),
+            book=book_at(5),
         )
 
 
 @pytest.mark.parametrize("read_back", [fetched("   "), failed("not found")])
 def test_new_content_that_cannot_be_read_back_is_a_failure(read_back: dict[str, Any]) -> None:
-    book = RevisionBook()
+    book = book_at(5)
     cli = ScriptedCli(updated(6, new_blocks=["blkN"]), read_back)
 
     with pytest.raises(DocToolError, match="回读"):
@@ -305,7 +336,7 @@ def test_new_content_that_cannot_be_read_back_is_a_failure(read_back: dict[str, 
             book=book,
         )
 
-    assert book.revision_for(DOC) == -1
+    assert book.revision_for(DOC) == 5
 
 
 @pytest.mark.parametrize(

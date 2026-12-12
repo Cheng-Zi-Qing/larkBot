@@ -7,6 +7,10 @@ create_doc
 read_doc
 edit_doc
 rename_doc
+undo_doc_edit
+doc_history
+doc_revert
+doc_diagram
 search_docs
 doc_insert_media
 read_table

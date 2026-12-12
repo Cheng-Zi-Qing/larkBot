@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import threading
-from collections.abc import Mapping
+import uuid
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import config
@@ -17,11 +19,13 @@ from docs_access.requests import (
     parse_update,
     update_argv,
 )
+from docs_access.undo import WriteRecord, parse_write_record
 from shared.result import Err, Result
 
 DOC_TOKEN = re.compile(r"/(?:docx|docs|wiki)/([A-Za-z0-9]+)")
 CONFLICT_HINTS = ("revision", "conflict", "版本")
 SUCCESS = "success"
+_log = logging.getLogger(__name__)
 REREAD_HINT = "先用 read_doc 重新读要改的部分，确认现在的内容，再决定怎么改。"
 GIVE_UP_HINT = "如果改了参数还是写不进去，把准备好的内容直接回复给用户，不要反复重试。"
 
@@ -49,6 +53,10 @@ class RevisionBook:
             known = self._revisions.get(canonical, revision)
             self._revisions[canonical] = max(known, revision)
 
+    def document_id_for(self, doc: str) -> str:
+        with self._lock:
+            return self._document_ids.get(doc_key(doc), "")
+
     def revision_for(self, doc: str) -> int:
         key = doc_key(doc)
         with self._lock:
@@ -58,6 +66,10 @@ class RevisionBook:
 def doc_key(doc: str) -> str:
     found = DOC_TOKEN.search(doc)
     return found.group(1) if found else doc.strip()
+
+
+def random_write_id() -> str:
+    return uuid.uuid4().hex
 
 
 class _Defaults:
@@ -131,12 +143,20 @@ def _outline_of(request: FetchRequest) -> FetchRequest:
     return FetchRequest(doc=request.doc, scope="outline", detail="with-ids")
 
 
-def edit_document(tool_input: Mapping[str, object], *, docs: LarkDocs, book: RevisionBook) -> str:
+def edit_document(
+    tool_input: Mapping[str, object],
+    *,
+    docs: LarkDocs,
+    book: RevisionBook,
+    new_write_id: Callable[[], str] = random_write_id,
+) -> str:
     request = _accepted(parse_update(tool_input))
     base = book.revision_for(request.doc)
+    if base == LATEST_REVISION:
+        base = current_revision(docs, book, request.doc)
     reply = docs.call(update_argv(request, base_revision=base))
     if isinstance(reply, Err):
-        raise DocToolError(_failure_message(reply.message, base_known=base != LATEST_REVISION))
+        raise DocToolError(_failure_message(reply.message))
     data = reply.value
     document = _document(data)
     new_block_ids = _new_block_ids(document)
@@ -144,22 +164,59 @@ def edit_document(tool_input: Mapping[str, object], *, docs: LarkDocs, book: Rev
     if new_block_ids:
         _read_back(docs, request.doc, new_block_ids)
     book.remember(request.doc, document)
+    after = document.get("revision_id")
+    if not isinstance(after, int):
+        _log.warning(
+            "docs.write_untracked doc=%s command=%s", doc_key(request.doc), request.command
+        )
+    write = (
+        WriteRecord(
+            write_id=new_write_id(),
+            doc=doc_key(request.doc),
+            document_id=book.document_id_for(request.doc),
+            before_revision=base,
+            after_revision=after,
+        ).as_json()
+        if isinstance(after, int)
+        else None
+    )
     return _dump(
         {
             "result": SUCCESS,
-            "revision_id": document.get("revision_id"),
-            "base_revision_id": None if base == LATEST_REVISION else base,
+            "revision_id": after,
+            "base_revision_id": base,
             "new_block_ids": new_block_ids,
             "updated_blocks_count": data.get("updated_blocks_count"),
             "warnings": data.get("warnings") or [],
             "verified": True,
+            "write": write,
         }
     )
 
 
-def _failure_message(message: str, *, base_known: bool) -> str:
+def current_revision(docs: LarkDocs, book: RevisionBook, doc: str) -> int:
+    data = _accepted(docs.call(fetch_argv(FetchRequest(doc=doc, scope="outline", max_depth=1))))
+    document = _document(data)
+    revision = document.get("revision_id")
+    if not isinstance(revision, int):
+        raise DocToolError("读不到文档当前的版本号，没有写入")
+    book.remember(doc, document)
+    return revision
+
+
+def write_of(output: str) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(output)
+    except json.JSONDecodeError:
+        return None
+    data = payload.get("data") if isinstance(payload, dict) else None
+    record = parse_write_record(data.get("write")) if isinstance(data, dict) else None
+    return record.as_json() if record else None
+
+
+def _failure_message(message: str) -> str:
     lowered = message.lower()
-    if base_known and any(hint in lowered for hint in CONFLICT_HINTS):
+    if any(hint in lowered for hint in CONFLICT_HINTS):
         return f"{message}\n{REREAD_HINT}"
     return f"{message}\n{GIVE_UP_HINT}"
 

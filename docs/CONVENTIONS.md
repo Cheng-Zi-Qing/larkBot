@@ -45,7 +45,7 @@ bot/            飞书事件入口：consumer、supervisor（consumer 退出后�
 agent/          agent 循环：loop、gate、planner、executor、history、progress
 tools/          飞书工具：__init__ 是注册表和执行，其余每个文件一个领域（im、docs、base、sheets…），按 TOOL_DOMAINS 的顺序注册
 memory/         SQLite 记忆：store（连接和建表）、session、cache、doc_index、summary、recall
-docs_access/     飞书文档读写：requests（参数校验和 lark-cli 命令，纯函数）、gateway（调 lark-cli）、tools（read_doc、edit_doc 的实现和版本记录）
+docs_access/     飞书文档读写：requests（参数校验、lark-cli 命令和确认规则，纯函数）、undo（撤销该退到哪个版本，纯函数）、gateway（调 lark-cli）、tools（read_doc、edit_doc 和版本记录）、journal（从 doc_audit 读 bot 的写入记录）、history（撤销、历史版本、回滚、画板）
 agent/approvals.py  高危调用签名（工具名 + 规范化参数哈希），确认只放行签名一致的那次调用
 personas/  persona_tools/  workflows/   角色、角色专用工具、工作流模板
 llm.py  config.py  hooks.py  logger.py  web_tools.py  embedding.py  plan_tool.py
@@ -118,6 +118,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.duplicate_skipped`、`bot.duplicate_content_skipped` | 重复投递的消息，或和正在执行的任务内容相同的消息，已跳过 |
 | `bot.intent_classified` | 有任务在执行时，新消息的意图分类结果（source 是 rule 或 llm） |
 | `bot.intent_classify_failed` | 意图分类调用 LLM 出错（带模型名和堆栈），按 new_task 处理 |
+| `docs.write_untracked` | 写文档成功但返回里没有版本号，这次写入没进撤销记录；之后撤销这篇文档会因版本对不上而拒绝 |
 | `bot.reply_lost` | 对话的最终回复（答案或失败说明）没有发出去（带错误码 `transport.send_failed`） |
 | `bot.persona_switched` | 你说「切换到某角色」后切换了角色（request_id、角色 key） |
 | `bot.cancelled_reply_dropped`、`bot.cancelled_error_dropped` | 任务已被取消，丢弃它的回复或异常 |
@@ -155,6 +156,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
 | `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |
 | `docs.invalid_request` | `read_doc`、`edit_doc` 的参数不完整或互相冲突，没有调用 lark-cli | `docs_access.requests.parse_fetch`、`parse_update` |
+| `docs.nothing_to_undo` | 没有 bot 写过这篇文档的记录，或者记录里的改动都已经撤销过 | `docs_access.undo.plan_undo` |
 | `docs.cli_failed` | lark-cli 读写文档失败、超时、没返回 JSON，或返回 `ok: false` | `docs_access.gateway.LarkDocs.call` |
 | `llm.unreachable` | 启动自检调 LLM 时 SDK 报错（key 不对、模型不存在、网络不通等） | `llm.probe` |
 | `transport.send_failed` | lark-cli 发回复失败、超时或拒绝了 markdown 和纯文本两种格式 | `bot.transport.send_reply` |

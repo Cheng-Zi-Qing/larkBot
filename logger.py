@@ -124,6 +124,7 @@ def log_doc_audit(
     output_url: str | None = None,
     duration_ms: float | None = None,
     error: str | None = None,
+    doc_write: dict | None = None,
 ):
     _append(
         _log_path("doc_audit"),
@@ -140,5 +141,6 @@ def log_doc_audit(
             "output_url": output_url,
             "duration_ms": round(duration_ms, 1) if duration_ms is not None else None,
             "error": error[:500] if error else None,
+            "doc_write": doc_write,
         },
     )

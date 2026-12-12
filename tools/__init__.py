@@ -42,6 +42,9 @@ AUDIT_TOOLS: dict[str, str] = {
     "create_doc": "create",
     "edit_doc": "update",
     "rename_doc": "update",
+    "undo_doc_edit": "update",
+    "doc_revert": "update",
+    "doc_diagram": "update",
     "write_table": "create",
     "base_create": "create",
     "table_create": "create",
@@ -165,6 +168,7 @@ def _audit_if_needed(
         output_url=output_url,
         duration_ms=duration_ms,
         error=error,
+        doc_write=docs_access_tools.write_of(output) if success else None,
     )
 
 

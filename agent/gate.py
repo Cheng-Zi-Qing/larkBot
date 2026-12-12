@@ -4,6 +4,7 @@ from enum import Enum
 
 from agent.approvals import call_signature
 from agent.planner import PlanState
+from docs_access.requests import needs_confirmation
 from tools import AUDIT_TOOLS, TOOL_REGISTRY
 
 
@@ -66,6 +67,8 @@ def classify_round(
 
 def needs_approval(tool_call, approved_calls: set[str]) -> bool:
     if tool_call.name not in AUDIT_TOOLS:
+        return False
+    if not needs_confirmation(tool_call.name, tool_call.input):
         return False
     return call_signature(tool_call.name, tool_call.input) not in approved_calls
 
