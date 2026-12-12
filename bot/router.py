@@ -82,6 +82,12 @@ def handle_message(event: dict):
     event_id = event.get("event_id", "")
     request_id = f"req_{uuid.uuid4().hex[:12]}"
 
+    if sender_id != config.OWNER_OPEN_ID:
+        logger.log_error(
+            request_id, "bot:router", "bot.sender_rejected", stderr=f"sender_id={sender_id}"
+        )
+        return
+
     if not content:
         return
 
@@ -96,7 +102,7 @@ def handle_message(event: dict):
 
     # Command handling
     if content.startswith("/"):
-        forward = commands.handle(content, chat_id, request_id)
+        forward = commands.handle(content, chat_id, request_id, sender_id=sender_id)
         if forward:
             handle_message(
                 {
