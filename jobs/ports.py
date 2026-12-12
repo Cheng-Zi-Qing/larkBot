@@ -64,5 +64,9 @@ class JobsSource(Protocol):
     def set_enabled(self, job_id: str, *, enabled: bool) -> Result[None]: ...
 
 
+class HealthPinger(Protocol):
+    def ping(self) -> None: ...
+
+
 class Clock(Protocol):
     def now(self) -> datetime: ...

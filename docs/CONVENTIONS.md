@@ -64,7 +64,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 ```text
 组装      jobs.wiring（被 bot.jobs_runtime 调用）
-基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.process_groups
+基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.process_groups  jobs.healthcheck
 业务      jobs.service
 端口      jobs.ports（Protocol）
 领域      jobs.policy  jobs.views  jobs.spec  jobs.schedule  jobs.model
@@ -88,6 +88,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.record_failed` | 写运行记录或发提醒时抛异常；随后尽力补发一条 crashed 提醒 |
 | `jobs.report_failed` | 补发的 crashed 提醒也失败了；只记日志 |
 | `jobs.alert_send_failed` | 提醒发送失败（带 kind 和错误码），不影响运行记录 |
+| `jobs.healthcheck_failed` | 向 `HEALTHCHECK_URL` 的 ping 失败或超时（10 秒），只记日志，不影响调度 |
 | `bot.custom_tool_failed` | `tools_custom/` 里的某个模块加载失败，已跳过，bot 照常启动（带 `module_file`） |
 | `bot.persona_rules_failed` | `PERSONA_RULES_FILE` 存在但读不出来，按没有处理 |
 
@@ -109,7 +110,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.already_running` | `/run` 时任务还在运行 | `jobs.service.run_now` |
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
 | `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |
-| `jobs.invalid_setting` | `JOBS_MAX_WORKERS` 不是正整数 | `jobs.settings.load_settings` |
+| `jobs.invalid_setting` | `JOBS_MAX_WORKERS` 不是正整数，或 `HEALTHCHECK_URL` 不以 http:// 或 https:// 开头 | `jobs.settings.load_settings` |
 
 ## 代码
 
@@ -167,6 +168,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 - 任务命令如果留下后台子进程并让它们继续占着标准输出，这次运行会一直算"运行中"，直到子进程退出，并最终触发超时。想后台运行的命令要把输出重定向走
 - `shell:` 用 `/bin/zsh -c` 执行，会加载 `~/.zshenv`。这是有意保留的，和原来的 launchd 任务行为一致；`command:` 不经过 shell，不加载
+- 自监控：配置了 `HEALTHCHECK_URL`（healthchecks.io）时，调度循环每个 tick 结束后最多每 5 分钟 ping 一次，ping 在独立线程里做，超时 10 秒，失败只记 `jobs.healthcheck_failed`。tick 抛异常时不会 ping，所以调度卡死或进程消失都会让 healthchecks.io 告警；不配置就关闭
 - 状态（上次摘要日、已发停摆提醒、启动通知时间、重启次数、心跳）存在 `jobs.db` 的 `job_state` 表。启动通知 30 分钟内最多一条，期间的重启计数后并入下一条；"上次退出"取自心跳（每分钟写一次）
 - 退出：先置「正在退出」标记（之后 `try_claim`、`run_job`、`run_now` 都拒绝，回复 `jobs.closing`），再取消排队中的任务、终止在跑的进程组，最后等待线程。排队中还没开始的任务不留任何记录；刚好在标记置位时启动的进程会被停掉并记为 `interrupted`。`main()` 里只要任务运行时已创建，退出路径一定会关掉它（包括消费进程启动失败）
 - 停摆基线 `enabled_since` 按任务存在 `job_state`（首次见到或暂停后恢复时设置，暂停时清除），重启不会重置它

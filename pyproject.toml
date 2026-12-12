@@ -161,7 +161,7 @@ name = "jobs layers point inward"
 type = "layers"
 layers = [
     "jobs.wiring",
-    "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.process_groups",
+    "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.process_groups | jobs.healthcheck",
     "jobs.service",
     "jobs.ports",
     "jobs.policy | jobs.views",
@@ -183,6 +183,7 @@ forbidden_modules = [
     "jobs.process_groups",
     "jobs.notify",
     "jobs.runner",
+    "jobs.healthcheck",
     "jobs.loop",
     "jobs.wiring",
     "sqlite3",
@@ -203,6 +204,7 @@ forbidden_modules = [
     "jobs.process_groups",
     "jobs.notify",
     "jobs.runner",
+    "jobs.healthcheck",
     "jobs.loop",
     "jobs.wiring",
     "sqlite3",
