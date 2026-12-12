@@ -303,8 +303,8 @@ jobs:
 | 1 `chore` | M4 工程化（pyproject、uv、ruff、pytest、CI、Claude hooks、CONVENTIONS.md），M1 删除 legacy，S7 删除 Docker | 否 |
 | 2 `feat` | jobs 核心：spec、store、schedule、loop、runner、history、policy、notify，加斜杠命令、日报、S1 owner 校验；先只做命令任务 | 新功能 |
 | 3 `feat` | deploy/、启动通知、迁移文档、M5、M6，打 tag。**合并后就可以部署到那台 Mac 上使用** | 新功能 |
-| 4 `feat` | 结构化输出：回复改 markdown，任务列表、提醒、日报改飞书卡片，去掉所有斜杠命令提示 | 是 |
-| 5 `feat` | 用说话和卡片按钮删除、暂停、恢复、立即运行已有任务（propose_job_change，按钮或回复"确认"生效），list_jobs、get_job_runs，parse_confirmation | 新功能 |
+| 4 `feat` | 结构化输出：回复改 markdown，提醒、日报、启动通知改飞书卡片 | 是 |
+| 5 `feat` | 用说话和卡片按钮删除、暂停、恢复、立即运行已有任务（propose_job_change，按钮或回复"确认"生效），list_jobs、get_job_runs，parse_confirmation，去掉所有斜杠命令提示 | 新功能 |
 | 6 `feat` | bot 提交的执行计划和结果追加进一个飞书文档 | 新功能 |
 | 7 `refactor` | M2、M3 拆分 tools.py 和 memory.py，只搬代码 | 否（现有测试全部通过） |
 | 8 `refactor` | 第 8 节：去掉运营角色，人设定义合并成一处 | 是（去掉运营） |
