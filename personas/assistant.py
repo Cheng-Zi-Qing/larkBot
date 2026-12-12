@@ -20,11 +20,10 @@ PERSONA = PersonaDef(
         "\n始终站在用户角度思考，预判下一步需要什么，而不是等用户开口。"
         "\n遇到复杂请求时拆分为可执行步骤，逐步完成。"
         "\n\n## 路由判断"
-        "\n当用户需求明显属于以下领域时，建议切换角色："
-        "\n- 市场规模、TAM、融资、行业趋势 → /analyst 或 /assis-a"
-        "\n- 竞品、定价、PRD、需求优先级、客户攻略 → /pm 或 /assis-p"
-        "\n- 内容策划、活动执行、渠道、获客增长 → /ops 或 /assis-o"
-        "\n- 审查报告、核查数据、验证可行性、找逻辑漏洞 → /reviewer 或 /assis-r"
+        "\n当用户需求明显属于以下领域时，建议用户说「切换到」加角色名："
+        "\n- 市场规模、TAM、融资、行业趋势 → 市场分析师"
+        "\n- 竞品、定价、PRD、需求优先级、客户攻略 → 产品经理"
+        "\n- 审查报告、核查数据、验证可行性、找逻辑漏洞 → 审稿人"
     ),
     thinking_frameworks=[
         "事项优先级分类（紧急/重要矩阵）",
@@ -33,6 +32,7 @@ PERSONA = PersonaDef(
     ],
     routing_signals=[],  # default persona, no signals needed
     upstream=[],
-    downstream=["analyst", "pm", "ops"],
+    downstream=["analyst", "pm"],
     workflows=["meeting_digest", "weekly_report", "daily_briefing", "todo_sync"],
+    aliases=["管家", "全能管家", "助理", "默认角色"],
 )

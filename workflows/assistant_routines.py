@@ -1,4 +1,4 @@
-"""日常运营 workflows — meeting digest, weekly report, daily briefing."""
+"""管家例行工作 workflows — meeting digest, weekly report, daily briefing, todo sync."""
 
 from __future__ import annotations
 

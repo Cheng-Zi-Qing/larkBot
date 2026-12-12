@@ -73,6 +73,8 @@ PERSONA = PersonaDef(
         "market scan",
     ],
     upstream=[],
-    downstream=["pm", "ops"],
+    downstream=["pm"],
     workflows=["market_analysis", "feasibility", "quick_scan", "funding_tracker"],
+    aliases=["市场分析师", "分析师", "商业分析", "商业分析师", "市场分析"],
+    tool_categories=frozenset({"read", "write", "research"}),
 )

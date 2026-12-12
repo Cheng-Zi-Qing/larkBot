@@ -81,12 +81,18 @@ def register(tool: ToolDef):
 
 
 def get_tool_definitions() -> list[dict]:
-    from persona_tools import PERSONA_CATEGORIES
+    import personas
 
-    categories = PERSONA_CATEGORIES.get(config.get_persona())
+    categories = personas.current_persona().tool_categories
     if categories is None:
         return [t.claude_schema for t in TOOL_REGISTRY.values()]
     return [t.claude_schema for t in TOOL_REGISTRY.values() if t.category in categories]
+
+
+def _current_persona_key() -> str:
+    import personas
+
+    return personas.current()
 
 
 def get_tool_labels() -> dict[str, str]:
@@ -236,7 +242,7 @@ def _execute_python_tool(
             "request_id": request_id,
             "chat_id": ctx.chat_id,
             "user_id": ctx.user_id,
-            "persona": config.get_persona(),
+            "persona": _current_persona_key(),
         }
         sig = inspect.signature(tool_def.python_func)
         if len(sig.parameters) >= 2:

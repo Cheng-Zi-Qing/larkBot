@@ -13,6 +13,7 @@ import agent
 import config
 import llm
 import logger as error_log
+import personas
 from agent.planner import (
     _CONFIRM_REQUEST_MARKERS,
     _persisted_plans,
@@ -40,6 +41,8 @@ EMPTY_REPLY = "（模型返回为空，请重新描述你的问题）"
 PLAN_CANCELLED_REPLY = "⏹️ 已取消计划，你可以重新描述需求。"
 PLAN_ADJUSTED_REPLY = "📝 收到调整要求，重新执行。"
 PLAN_DOC_FOOTER = "📄 计划和结果已记入[执行记录]({url})"
+ROUTING_HINT = "💡 这类问题交给「{name}」可能更好，说「切换到{name}」就行"
+PERSONA_SWITCHED_REPLY = "已切换为：{name}"
 
 _INTENT_PROMPT = (
     "你是一个意图分类器。用户之前发了一条消息启动了任务，现在又发了新消息。\n"
@@ -124,6 +127,8 @@ def handle_message(event: dict[str, Any]) -> None:
     if incoming.content.startswith("/"):
         _handle_command(incoming)
         return
+    if _switched_persona(incoming):
+        return
     if _handled_while_running(incoming):
         return
     if _plan_awaits_answer(incoming.chat_id):
@@ -153,6 +158,26 @@ def _handle_command(incoming: _Incoming) -> None:
                 "message_id": "",
             }
         )
+
+
+def _switched_persona(incoming: _Incoming) -> bool:
+    request = personas.parse_switch_request(incoming.content)
+    if request is None:
+        return False
+    persona, remainder = request
+    personas.switch(persona.key)
+    logger.info("bot.persona_switched request_id=%s persona=%s", incoming.request_id, persona.key)
+    send_reply(incoming.chat_id, PERSONA_SWITCHED_REPLY.format(name=persona.name))
+    if remainder:
+        handle_message(
+            {
+                "chat_id": incoming.chat_id,
+                "sender_id": incoming.sender_id,
+                "content": remainder,
+                "message_id": "",
+            }
+        )
+    return True
 
 
 def _handled_while_running(incoming: _Incoming) -> bool:
@@ -403,11 +428,10 @@ def _was_cancelled(cancel_event: threading.Event | None) -> bool:
 
 
 def _with_routing_hint(reply: str, content: str) -> str:
-    suggested = config.detect_persona_routing(content)
-    if not suggested:
+    suggested = personas.routing_suggestion(content)
+    if suggested is None:
         return reply
-    persona_name = config.PERSONAS.get(suggested, {}).get("name", suggested)
-    return f"{reply}\n\n💡 这类问题切换到 /{suggested}（{persona_name}）可能效果更好"
+    return f"{reply}\n\n{ROUTING_HINT.format(name=suggested.name)}"
 
 
 def _failure_reply(error: Exception) -> str:

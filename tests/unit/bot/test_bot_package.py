@@ -331,11 +331,11 @@ class TestCommands(unittest.TestCase):
 
     @patch("bot.commands.send_reply")
     def test_persona_direct_switch(self, mock_reply):
-        import config
+        import personas
         from bot.commands import handle
 
         # Get first persona key
-        key = list(config.PERSONAS.keys())[0]
+        key = list(personas.list_all().keys())[0]
         result = handle(f"/{key}", "chat_1", "req_1")
         self.assertIsNone(result)
         self.assertIn("已切换为", mock_reply.call_args[0][1])
@@ -667,10 +667,10 @@ class TestLogicConsistency(unittest.TestCase):
         """commands.handle covers all original command branches."""
         from bot.commands import _ASSIS_MAP
 
-        # Original had: /assis-a, /assis-p, /assis-o, /assis-r, /assis
+        # Original had: /assis-a, /assis-p, /assis-o, /assis-r, /assis; ops was retired in PR 8
         self.assertIn("/assis-a", _ASSIS_MAP)
         self.assertIn("/assis-p", _ASSIS_MAP)
-        self.assertIn("/assis-o", _ASSIS_MAP)
+        self.assertNotIn("/assis-o", _ASSIS_MAP)
         self.assertIn("/assis-r", _ASSIS_MAP)
         self.assertIn("/assis", _ASSIS_MAP)
 
@@ -830,13 +830,14 @@ class TestEdgeCases(unittest.TestCase):
     @patch("agent.run", return_value="回复")
     def test_persona_routing_hint_appended(self, mock_agent, mock_reply):
         """If detect_persona_routing suggests a different persona, hint is appended."""
+        import personas
         from bot.router import _process_message
 
-        with patch("config.detect_persona_routing", return_value="analyst"):
+        with patch("personas.routing_suggestion", return_value=personas.get("analyst")):
             _process_message("req_1", "c1", "user_1", content="分析市场趋势", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("💡", reply_text)
-        self.assertIn("/analyst", reply_text)
+        self.assertIn(f"切换到{personas.get('analyst').name}", reply_text)
 
     @patch("bot.router.send_reply")
     @patch("agent.run", return_value="回复")
@@ -844,7 +845,7 @@ class TestEdgeCases(unittest.TestCase):
         """No hint when detect_persona_routing returns None."""
         from bot.router import _process_message
 
-        with patch("config.detect_persona_routing", return_value=None):
+        with patch("personas.routing_suggestion", return_value=None):
             _process_message("req_1", "c1", "user_1", content="你好", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertNotIn("💡", reply_text)
@@ -868,10 +869,10 @@ class TestEdgeCases(unittest.TestCase):
         result = handle("/assis-a", "c1", "req_1")
         self.assertIsNone(result)
         # Verify it matched analyst, not assistant
-        import config
+        import personas
 
         text = mock_reply.call_args[0][1]
-        analyst_name = config.PERSONAS["analyst"]["name"]
+        analyst_name = personas.get("analyst").name
         self.assertIn(analyst_name, text)
 
     @patch("bot.commands.send_reply")
@@ -882,9 +883,9 @@ class TestEdgeCases(unittest.TestCase):
         result = handle("/assis 帮我", "c1", "req_1")
         self.assertIsInstance(result, ForwardEvent)
         self.assertEqual(result.content, "帮我")
-        import config
+        import personas
 
-        assistant_name = config.PERSONAS["assistant"]["name"]
+        assistant_name = personas.get("assistant").name
         self.assertIn(assistant_name, mock_reply.call_args[0][1])
 
 

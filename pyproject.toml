@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.6.1"
+version = "0.7.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -75,10 +75,8 @@ max-statements = 40
 "persona_tools/_helpers.py" = ["PLC0415", "PLR0917"]
 "persona_tools/analyst.py" = ["C901", "E501", "PLR0912"]
 "persona_tools/assistant.py" = ["E501"]
-"persona_tools/ops.py" = ["C901", "E501", "F401", "F841", "PLR0912"]
 "persona_tools/pm.py" = ["C901", "E501", "F401", "PLR0912"]
 "personas/__init__.py" = ["UP045"]
-"personas/ops.py" = ["E501"]
 "personas/pm.py" = ["E501"]
 "personas/reviewer.py" = ["E501"]
 "plan_tool.py" = ["E501"]
@@ -134,7 +132,6 @@ module = [
     "persona_tools._helpers",
     "persona_tools.analyst",
     "persona_tools.assistant",
-    "persona_tools.ops",
     "persona_tools.pm",
     "personas",
     "scripts.agent_smoke",

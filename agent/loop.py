@@ -7,6 +7,7 @@ import hooks
 import llm
 import logger
 import memory
+import personas
 import workflows
 from agent import history as hist
 from agent import progress as prog
@@ -82,12 +83,12 @@ def run(
             logger.log_error(request_id, "agent", "ContentBlocked_fallback", stderr=str(e2))
             client = llm.get_client()
             wf_ctx = ""
-            wf_fallback = workflows.match(user_message, config.get_persona())
+            wf_fallback = workflows.match(user_message, personas.current())
             if wf_fallback:
                 wf_ctx = workflows.build_workflow_context(wf_fallback, user_message)
             resp = client.chat(
                 messages=[{"role": "user", "content": user_message}],
-                system=config.get_rich_system_prompt(wf_ctx),
+                system=personas.system_prompt(wf_ctx),
                 tools=[],
                 model=config.LLM_MODEL,
             )
@@ -116,10 +117,10 @@ def _agent_loop(
 
     # Workflow matching
     workflow_context = ""
-    wf = workflows.match(user_message, config.get_persona())
+    wf = workflows.match(user_message, personas.current())
     if wf:
         workflow_context = workflows.build_workflow_context(wf, user_message)
-    system_prompt = config.get_rich_system_prompt(workflow_context)
+    system_prompt = personas.system_prompt(workflow_context)
 
     for round_idx in range(config.MAX_AGENT_ROUNDS):
         if cancel_event and cancel_event.is_set():
