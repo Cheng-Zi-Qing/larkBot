@@ -4,6 +4,8 @@ import threading
 from dataclasses import dataclass, field
 from enum import Enum
 
+from shared.confirmation import is_confirmation
+
 
 class PlanDecision(Enum):
     PAUSE_FOR_CONFIRM = "pause"
@@ -43,7 +45,6 @@ _WRITE_KEYWORDS = (
     "append",
 )
 
-_CONFIRM_KEYWORDS = ("执行", "确认", "好的", "可以", "继续", "没问题", "ok", "yes", "go")
 
 _CONFIRM_REQUEST_MARKERS = (
     "⚠️ 即将执行",
@@ -60,6 +61,8 @@ class PlanState:
     has_write_steps: bool = False
     step_counter: int = 0
     total_steps: int = 0
+    pending_calls: list[str] = field(default_factory=list)
+    approved_calls: list[str] = field(default_factory=list)
 
     def is_confirmed(self) -> bool:
         return self.confirmed
@@ -105,6 +108,8 @@ class PlanState:
             self.total_steps = saved.get("total_steps", len(self.steps))
             self.step_counter = saved.get("step_counter", 0)
             self.confirmed = saved.get("confirmed", True)
+            self.pending_calls = list(saved.get("pending_calls", []))
+            self.approved_calls = list(saved.get("approved_calls", []))
         return True
 
     def persist(self, chat_id: str) -> None:
@@ -115,11 +120,34 @@ class PlanState:
                 "total_steps": self.total_steps,
                 "step_counter": self.step_counter,
                 "confirmed": self.confirmed,
+                "pending_calls": list(self.pending_calls),
+                "approved_calls": list(self.approved_calls),
             }
 
     def persist_for_confirm(self, chat_id: str) -> None:
         """Save plan so next loop can restore it after user confirms."""
         self.persist(chat_id)
+
+
+def awaits_answer(chat_id: str) -> bool:
+    with _plans_lock:
+        saved = _persisted_plans.get(chat_id)
+        if not isinstance(saved, dict):
+            return False
+        return not saved.get("confirmed", True) or bool(saved.get("pending_calls"))
+
+
+def approve_pending(chat_id: str) -> None:
+    with _plans_lock:
+        saved = _persisted_plans.get(chat_id)
+        if not isinstance(saved, dict):
+            return
+        saved["confirmed"] = True
+        saved["approved_calls"] = [
+            *saved.get("approved_calls", []),
+            *saved.get("pending_calls", []),
+        ]
+        saved["pending_calls"] = []
 
 
 def clear_persisted_plan(chat_id: str) -> None:
@@ -165,8 +193,6 @@ def _user_pre_confirmed(messages: list[dict]) -> bool:
         if msg.get("role") != "user":
             continue
         content = msg.get("content", "")
-        if isinstance(content, str):
-            text = content.strip().lower()
-            if any(kw in text for kw in _CONFIRM_KEYWORDS):
-                return True
+        if isinstance(content, str) and is_confirmation(content):
+            return True
     return False

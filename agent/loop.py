@@ -11,6 +11,7 @@ import personas
 import workflows
 from agent import history as hist
 from agent import progress as prog
+from agent.approvals import call_signature
 from agent.executor import execute_round
 from agent.gate import RoundType, build_plan_first_block_results, classify_round
 from agent.planner import PlanDecision, PlanState
@@ -109,11 +110,10 @@ def _agent_loop(
     client = llm.get_client()
     collected_text: list[str] = []
     fail_counts: dict[str, int] = {}
-    confirmed_tools: set[str] = set()
-
     # Plan state
     plan_state = PlanState()
     plan_state.restore(chat_id)
+    approved_calls: set[str] = set(plan_state.approved_calls)
 
     # Workflow matching
     workflow_context = ""
@@ -156,7 +156,7 @@ def _agent_loop(
 
         # --- tool_use: classify and dispatch ---
         elif response.stop_reason == "tool_use":
-            disposition = classify_round(response.tool_calls, plan_state, confirmed_tools, messages)
+            disposition = classify_round(response.tool_calls, plan_state, approved_calls, messages)
 
             # === PLAN_FIRST_BLOCK ===
             if disposition == RoundType.PLAN_FIRST_BLOCK:
@@ -189,7 +189,7 @@ def _agent_loop(
                     messages,
                     response.tool_calls,
                     plan_state,
-                    confirmed_tools,
+                    approved_calls,
                     fail_counts,
                     session_id,
                     chat_id,
@@ -197,6 +197,7 @@ def _agent_loop(
                     request_id,
                 )
                 if pause_msg:
+                    plan_state.approved_calls = sorted(approved_calls)
                     plan_state.persist(chat_id)
                     hist.save(chat_id, messages)
                     return pause_msg
@@ -210,7 +211,7 @@ def _agent_loop(
                     chat_id,
                     sender_id,
                     response.tool_calls,
-                    confirmed_tools,
+                    approved_calls,
                     messages,
                     fail_counts,
                     plan_state.step_counter,
@@ -338,7 +339,7 @@ def _handle_hitl_pause(
     messages: list[dict],
     tool_calls: list,
     plan_state: PlanState,
-    confirmed_tools: set[str],
+    approved_calls: set[str],
     fail_counts: dict[str, int],
     session_id: str,
     chat_id: str,
@@ -351,15 +352,16 @@ def _handle_hitl_pause(
     Gate is the sole HITL authority; executor is a pure executor.
     Returns pause message if confirmation needed, None if all resolved.
     """
-    from agent.gate import describe_tool_action
+    from agent.gate import describe_tool_action, needs_approval
 
     safe_calls = []
     hitl_calls = []
     for tc in tool_calls:
-        if tc.name in AUDIT_TOOLS and tc.name not in confirmed_tools:
+        if needs_approval(tc, approved_calls):
             hitl_calls.append(tc)
         else:
             safe_calls.append(tc)
+    plan_state.pending_calls = [call_signature(tc.name, tc.input) for tc in hitl_calls]
 
     tool_use_results = []
     hitl_description = ""
@@ -371,7 +373,7 @@ def _handle_hitl_pause(
             chat_id,
             sender_id,
             safe_calls,
-            confirmed_tools,
+            approved_calls,
             messages,
             fail_counts,
             plan_state.step_counter,
