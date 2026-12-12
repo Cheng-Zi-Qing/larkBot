@@ -132,7 +132,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | 部署脚本 | `tests/integration/deploy/`：tmp 里的临时 git 仓库，PATH 前面放假的 uv、lark-cli、launchctl 和 ctl（`LARKBOT_CTL`），用 `plutil -lint` 检查渲染出的 plist；绝不调用真实的 launchctl 和 ctl.sh |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
 | 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
-| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 2 后是 47），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
+| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 3 后是 50），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
 | 性质测试 | 每个领域计算函数、每个状态机至少一条 |
 | 替身 | 只替换系统边界（lark-cli、LLM、时钟），优先 fake |
 | 测试保护 | 已有断言不改；需求变更须用户同意，提交带 `Spec-Change: <改了什么，谁同意的>` |
