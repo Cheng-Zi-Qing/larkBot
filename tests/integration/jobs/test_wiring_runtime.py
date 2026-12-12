@@ -4,11 +4,13 @@ import os
 import threading
 import time
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from jobs.history import SqliteRunHistory
-from jobs.model import AlertKind, RunRecord, RunStatus, RunTrigger
+from jobs.model import Alert, AlertKind, RunRecord, RunStatus, RunTrigger
 from jobs.process_start import PsStartTime
 from jobs.settings import JobsSettings
 from jobs.wiring import SystemClock, read_project_version, start
@@ -269,3 +271,59 @@ def test_shutdown_with_a_queued_job_never_starts_it(tmp_path: Path) -> None:
     assert time.monotonic() - begun < 8
     assert observer.recent("second", limit=5) == []
     assert [run.status for run in observer.recent("first", limit=5)] == [RunStatus.INTERRUPTED]
+
+
+CATCH_UP_YAML = """\
+timezone: UTC
+jobs:
+  - id: catcher
+    name: Catcher
+    type: command
+    schedule: "* * * * *"
+    shell: "sleep 60"
+    timeout: 5m
+"""
+
+
+class InterruptingNotifier:
+    def __init__(self, observer: SqliteRunHistory) -> None:
+        self._observer = observer
+
+    def send(self, alert: Alert) -> Ok[None]:
+        assert wait_until(lambda: len(self._observer.running_runs()) == 1, seconds=5)
+        raise KeyboardInterrupt
+
+
+def test_an_interrupt_during_startup_stops_the_jobs_it_already_started(tmp_path: Path) -> None:
+    settings = build_settings(tmp_path)
+    settings.jobs_file.write_text(CATCH_UP_YAML, encoding="utf-8")
+    observer = SqliteRunHistory(settings.db_path)
+    earlier = datetime.now(UTC) - timedelta(minutes=5)
+    observer.save(
+        RunRecord(
+            run_id="earlier",
+            job_id="catcher",
+            trigger=RunTrigger.SCHEDULE,
+            status=RunStatus.OK,
+            scheduled_at=earlier,
+            started_at=earlier,
+            finished_at=earlier,
+            exit_code=0,
+            output_tail="",
+        )
+    )
+    begun = time.monotonic()
+
+    with pytest.raises(KeyboardInterrupt):
+        start(
+            settings,
+            notifier=InterruptingNotifier(observer),
+            clock=SystemClock(),
+            boot_id=lambda: "boot-1",
+            process_start=PsStartTime().start_time,
+            version="1",
+            parent_env={"PATH": "/usr/bin:/bin"},
+        )
+
+    assert wait_until(lambda: observer.running_runs() == [], seconds=8)
+    assert time.monotonic() - begun < 8

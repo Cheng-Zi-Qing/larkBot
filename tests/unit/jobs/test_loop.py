@@ -311,3 +311,16 @@ def test_a_fire_that_is_still_queued_blocks_the_next_fire_of_the_same_job() -> N
 
     assert len(queued) == 1
     assert world.statuses() == [RunStatus.SKIPPED_OVERLAP]
+
+
+def test_a_fire_while_the_service_is_closing_records_and_alerts_nothing() -> None:
+    world = World(hourly(), now=NINE - MINUTE)
+    loop = world.loop
+    loop.tick(world.clock.now())
+    world.service.begin_closing()
+    world.clock.set(NINE)
+
+    loop.tick(world.clock.now())
+
+    assert world.history.runs == []
+    assert [alert.kind for alert in world.notifier.sent if alert.kind is not AlertKind.DIGEST] == []

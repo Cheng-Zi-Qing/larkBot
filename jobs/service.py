@@ -105,6 +105,10 @@ class JobsService:
         self._state.set(HEARTBEAT_KEY, now.isoformat())
         self._last_beat = now
 
+    @property
+    def is_closing(self) -> bool:
+        return self._closing
+
     def begin_closing(self) -> None:
         with self._lock:
             self._closing = True

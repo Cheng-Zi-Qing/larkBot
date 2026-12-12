@@ -84,6 +84,9 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.sender_rejected` | 收到的消息不是 `OWNER_OPEN_ID` 发的，已丢弃（写进 `errors` 日志） |
 | `jobs.run_crashed` | 一次运行抛了意外异常，已记成 crashed 并照常提醒 |
 | `jobs.tick_failed` | 调度循环一次 tick 抛了意外错误，记录后继续下一次 |
+| `jobs.task_failed` | 提交到线程池的任务抛了意外异常（`run_job` 已吞下并返回 `jobs.run_failed`） |
+| `jobs.record_failed` | 写运行记录或发提醒时抛异常；随后尽力补发一条 crashed 提醒 |
+| `jobs.report_failed` | 补发的 crashed 提醒也失败了；只记日志 |
 | `jobs.alert_send_failed` | 提醒发送失败（带 kind 和错误码），不影响运行记录 |
 
 ## 错误码
@@ -99,6 +102,8 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.unknown_job` | 没有这个任务 id | `jobs.service`、`jobs.store.set_enabled` |
 | `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
 | `jobs.no_such_run` | 任务没有第 n 次运行记录 | `jobs.service.logs_text` |
+| `jobs.run_failed` | 运行过程中抛了意外异常（已记日志 `jobs.task_failed`） | `jobs.service.run_job` |
+| `jobs.closing` | larkBot 正在退出，不再接新任务 | `jobs.service.run_job`、`run_now` |
 | `jobs.already_running` | `/run` 时任务还在运行 | `jobs.service.run_now` |
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
 | `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |

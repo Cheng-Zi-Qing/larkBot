@@ -106,9 +106,15 @@ def start(
         source=source, history=history, service=service, clock=clock, submit=executor.submit
     )
     relay.attach(service)
-    service.recover_interrupted()
-    loop.tick(clock.now())
-    service.startup_notice(version)
+    try:
+        service.recover_interrupted()
+        loop.tick(clock.now())
+        service.startup_notice(version)
+    except BaseException:
+        service.begin_closing()
+        executor.shutdown(wait=False, cancel_futures=True)
+        service.interrupt_running()
+        raise
     stop = threading.Event()
     thread = threading.Thread(target=loop.run_forever, args=(stop,), name="jobs-loop", daemon=True)
     thread.start()

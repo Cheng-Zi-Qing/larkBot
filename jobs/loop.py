@@ -88,6 +88,8 @@ class SchedulerLoop:
         )
 
     def _fire(self, job: JobSpec, *, due: datetime, now: datetime) -> None:
+        if self._service.is_closing:
+            return
         if not self._service.try_claim(job.id):
             self._service.record_skip(job, status=RunStatus.SKIPPED_OVERLAP, scheduled_at=due)
             return
