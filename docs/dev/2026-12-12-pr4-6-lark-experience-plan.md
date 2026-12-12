@@ -23,10 +23,11 @@
 - `bot/transport.send_reply` 改用 `--markdown`；新增 `send_card(chat_id, card)`，用 `--msg-type interactive --content`
 - `jobs/cards.py`（领域，纯函数，返回卡片 JSON 的 dict）：任务列表、任务详情、单次运行输出、失败/恢复/成功/停摆提醒、日报、启动通知、配置校验失败。状态用颜色标签（运行中蓝、启用绿、已暂停灰、失败红），时间用本地时区
 - `Alert` 加 `card` 字段；`LarkCliNotifier` 有卡片时发卡片，没有时发文本
-- 去掉所有提到斜杠命令的文案：`jobs.service._find_job` 的"发送 /jobs 查看"、人设提示词、`/role` 帮助以外的提示
-- 人设提示词的定时任务边界改成"问我就能查"的说法（见 PR 5 的最终文案，这里先去掉命令）
+- 斜杠命令的回复保持文本：它们是后备入口，改成卡片要先解冻 `bot/commands.py`，不值得
+- 人设 [输出规范] 补一条：聊天回复先给结论，用短标题和列表组织；不用表格（飞书消息不显示表格），需要表格时写进文档
+- 已有的文本渲染（`jobs.views`、`Alert.text`）保留，作为卡片发送失败时的退路，也给 PR 5 的工具返回给 LLM 用
 
-这一步还没有按钮，卡片只负责展示。
+这一步还没有按钮，卡片只负责展示。去掉斜杠命令提示放在 PR 5：那时已经能用说话查任务，不会出现没法查的空档。
 
 ## PR 5 `feat`：用说话和按钮管理任务
 
@@ -36,6 +37,7 @@
 - 任务列表卡片每一行带按钮：暂停或恢复、立即运行、删除。暂停、恢复、立即运行点了直接执行（点击本身就是你的确认）；删除先换成确认卡片
 - 按钮回调：新开一个 `lark-cli event consume card.action.trigger` 进程，和消息消费并列。`operator_id` 不是 owner 就丢弃并记日志，按 `event_id` 去重
 - 按钮的 value 带提议 id，过期或已被替换的提议点了无效，卡片更新成"已过期"。执行后用回调 token 把卡片改成结果状态（"已删除 hello"，按钮消失）
+- 去掉所有提到斜杠命令的文案：`jobs.service._find_job` 的"发送 /jobs 查看"、人设提示词
 - 删除任务：store、端口、service；运行历史保留；结果卡片里附上被删掉的 YAML 片段，误删时粘回去即可恢复
 - 文字确认：同一个会话同一时间只有一条待确认的提议，10 分钟有效；你整条回复是确认词就执行，是取消词就作废，其他内容让提议作废，消息照常交给 agent
 - `shared/confirmation.py`：`parse_confirmation(text) -> CONFIRM | CANCEL | OTHER`。去掉首尾空白和标点后整条等于确认词（确认、好、好的、是、是的、可以、ok、yes）才算确认；含否定词（别、不、没、先不、不要、取消、算了）一律不算确认。以后 S2 复用
@@ -102,7 +104,7 @@ bot/plan_doc.py          计划文档：找到或新建、追加记录（PR 6）
 PR 4：
 1. `jobs/cards.py`：每种卡片的结构快照（golden），空列表、已暂停、运行中、失败带输出末尾的情况；性质测试：任何任务列表渲染出的卡片都是合法 JSON，每个任务恰好出现一次
 2. `LarkCliNotifier`：有卡片时的 argv；没卡片时和以前一样
-3. 搜全部发给用户的文案，断言不含 `/jobs` `/pause` 等命令（一个扫描 `jobs/` 和 `personas/` 字符串常量的测试）
+3. `send_reply` 走 markdown、`send_card` 的 argv；发送失败时退回文本
 
 PR 5：
 1. `parse_confirmation`：列举测试（"确认"、"好的。"、"先别删"、"不确认"、"确认一下这个任务是干嘛的"）；性质测试：含否定词的消息永远不是 CONFIRM
@@ -112,7 +114,8 @@ PR 5：
 5. `card_actions`：非 owner 丢弃并记日志；重复 event_id 只执行一次；暂停按钮直接执行，删除按钮先出确认卡片
 6. router：有提议时"确认"不进 agent、不进计划确认流程；没有提议时"确认"照旧
 7. 工具：未知 id 不产生提议；jobs 未启用时三个工具的回复
-8. 人设：上面说的断言调整
+8. 人设：上面说的断言调整；`test_unknown_job_gets_the_friendly_message` 里 `/jobs` 的断言同样改成"不含斜杠命令"（Spec-Change）
+9. 扫描 `jobs/` `bot/` `personas/` 里发给用户的字符串常量，断言不含 `/jobs` `/pause` 等命令
 
 PR 6：
 1. `plan_doc`：用 fake 文档网关；没配置时新建一次并记住链接；每次计划追加一条；状态更新只追加；写失败不抛到 agent
