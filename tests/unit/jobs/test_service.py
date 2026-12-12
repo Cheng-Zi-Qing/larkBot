@@ -44,7 +44,9 @@ class Harness:
         return [alert.kind for alert in self.notifier.sent]
 
 
-def build_harness(*jobs: JobSpec, now: datetime = T0, timezone: str = "UTC") -> Harness:
+def build_harness(
+    *jobs: JobSpec, now: datetime = T0, timezone: str = "UTC", boot_id: str | None = "boot-1"
+) -> Harness:
     clock = FakeClock(now)
     history = InMemoryRunHistory()
     notifier = RecordingNotifier()
@@ -61,6 +63,7 @@ def build_harness(*jobs: JobSpec, now: datetime = T0, timezone: str = "UTC") -> 
         runner=runner,
         state=state,
         process_groups=groups,
+        boot_id=boot_id,
         clock=clock,
         new_run_id=lambda: f"run-{next(ids)}",
         submit=deferred.append,
@@ -305,7 +308,7 @@ def test_startup_notice_mentions_version_last_activity_and_missed_runs() -> None
     assert "job-a" in notice.text
 
 
-def rebuild_after_history(old: Harness) -> Harness:
+def rebuild_after_history(old: Harness, *, boot_id: str | None = "boot-1") -> Harness:
     ids = count(1)
     deferred: list[Callable[[], object]] = []
     service = JobsService(
@@ -315,6 +318,7 @@ def rebuild_after_history(old: Harness) -> Harness:
         runner=old.runner,
         state=old.state,
         process_groups=old.groups,
+        boot_id=boot_id,
         clock=old.clock,
         new_run_id=lambda: f"boot-{next(ids)}",
         submit=deferred.append,
@@ -713,7 +717,9 @@ def test_shutdown_writes_a_final_heartbeat() -> None:
     assert harness.state.get("heartbeat_at") == (T0 + timedelta(seconds=5)).isoformat()
 
 
-def leave_orphan(harness: Harness, *, scheduled_at: datetime = T0) -> None:
+def leave_orphan(
+    harness: Harness, *, scheduled_at: datetime = T0, boot_id: str | None = "boot-1"
+) -> None:
     harness.history.save_running(
         build_run(
             run_id="orphan",
@@ -725,6 +731,7 @@ def leave_orphan(harness: Harness, *, scheduled_at: datetime = T0) -> None:
             finished_at=T0,
         ),
         process_group_id=777,
+        boot_id=boot_id,
     )
 
 
@@ -855,3 +862,46 @@ def test_invalid_config_notice_at_startup_says_no_jobs_are_running() -> None:
     text = harness.notifier.sent[0].text
     assert "当前没有任何任务在运行" in text
     assert "继续使用" not in text
+
+
+def test_the_running_row_records_the_boot_id() -> None:
+    harness = build_harness(boot_id="boot-7")
+    seen: list[str | None] = []
+    harness.runner.during_run = lambda: seen.extend(
+        entry.boot_id for entry in harness.history.running_runs()
+    )
+
+    run_ok(harness)
+
+    assert seen == ["boot-7"]
+
+
+def test_recovery_after_a_machine_reboot_marks_the_run_without_signalling_anything() -> None:
+    harness = build_harness(now=T0 + HOUR, boot_id="boot-2")
+    leave_orphan(harness, boot_id="boot-1")
+
+    harness.service.recover_interrupted()
+
+    assert harness.groups.terminated == []
+    [run] = harness.history.runs
+    assert run.status is RunStatus.CRASHED
+    assert run.output_tail.startswith("larkBot 重启时中断（机器已重启）")
+
+
+def test_rows_without_a_boot_id_are_never_signalled() -> None:
+    harness = build_harness(now=T0 + HOUR)
+    leave_orphan(harness, boot_id=None)
+
+    harness.service.recover_interrupted()
+
+    assert harness.groups.terminated == []
+    assert harness.history.runs[0].output_tail.startswith("larkBot 重启时中断")
+
+
+def test_nothing_is_signalled_when_the_current_boot_id_is_unknown() -> None:
+    harness = build_harness(now=T0 + HOUR, boot_id=None)
+    leave_orphan(harness, boot_id="boot-1")
+
+    harness.service.recover_interrupted()
+
+    assert harness.groups.terminated == []

@@ -139,3 +139,15 @@ def test_only_running_rows_are_listed(tmp_path: Path) -> None:
     history.save(build_run(run_id="done"))
 
     assert history.running_runs() == []
+
+
+def test_the_boot_id_is_stored_with_a_running_row(tmp_path: Path) -> None:
+    history = build_history(tmp_path)
+    history.save_running(
+        build_run(status=RunStatus.RUNNING, finished_at=T0), process_group_id=1, boot_id="boot-9"
+    )
+    history.save_running(
+        build_run(run_id="legacy", status=RunStatus.RUNNING, finished_at=T0), process_group_id=2
+    )
+
+    assert [entry.boot_id for entry in history.running_runs()] == ["boot-9", None]

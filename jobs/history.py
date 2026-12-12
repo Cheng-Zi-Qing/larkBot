@@ -18,21 +18,23 @@ CREATE TABLE IF NOT EXISTS job_runs (
     finished_at TEXT NOT NULL,
     exit_code INTEGER,
     output_tail TEXT NOT NULL,
-    process_group_id INTEGER
+    process_group_id INTEGER,
+    boot_id TEXT
 );
 CREATE INDEX IF NOT EXISTS job_runs_by_job ON job_runs (job_id, started_at);
 CREATE INDEX IF NOT EXISTS job_runs_by_start ON job_runs (started_at);
 """
 ADD_PROCESS_GROUP_COLUMN = "ALTER TABLE job_runs ADD COLUMN process_group_id INTEGER"
+ADD_BOOT_ID_COLUMN = "ALTER TABLE job_runs ADD COLUMN boot_id TEXT"
 TABLE_COLUMNS = "PRAGMA table_info(job_runs)"
 INSERT_RUN = (
     "INSERT OR REPLACE INTO job_runs (run_id, job_id, trigger, status, scheduled_at, "
-    "started_at, finished_at, exit_code, output_tail, process_group_id) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "started_at, finished_at, exit_code, output_tail, process_group_id, boot_id) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 SELECT_RUNNING = (
     "SELECT run_id, job_id, trigger, status, scheduled_at, started_at, finished_at, "
-    "exit_code, output_tail, process_group_id FROM job_runs WHERE status = ? "
+    "exit_code, output_tail, process_group_id, boot_id FROM job_runs WHERE status = ? "
     "ORDER BY started_at ASC"
 )
 SELECT_RUNS = (
@@ -55,19 +57,23 @@ class SqliteRunHistory:
             columns = [row[1] for row in self._connection.execute(TABLE_COLUMNS)]
             if "process_group_id" not in columns:
                 self._connection.execute(ADD_PROCESS_GROUP_COLUMN)
+            if "boot_id" not in columns:
+                self._connection.execute(ADD_BOOT_ID_COLUMN)
 
     def save(self, run: RunRecord) -> None:
-        self._save(run, process_group_id=None)
+        self._save(run, process_group_id=None, boot_id=None)
 
-    def save_running(self, run: RunRecord, *, process_group_id: int) -> None:
-        self._save(run, process_group_id=process_group_id)
+    def save_running(
+        self, run: RunRecord, *, process_group_id: int, boot_id: str | None = None
+    ) -> None:
+        self._save(run, process_group_id=process_group_id, boot_id=boot_id)
 
     def running_runs(self) -> list[RunningRun]:
         with self._lock:
             rows = self._connection.execute(SELECT_RUNNING, (RunStatus.RUNNING.value,)).fetchall()
-        return [RunningRun(_to_run(row[:9]), row[9]) for row in rows]
+        return [RunningRun(_to_run(row[:9]), row[9], row[10]) for row in rows]
 
-    def _save(self, run: RunRecord, *, process_group_id: int | None) -> None:
+    def _save(self, run: RunRecord, *, process_group_id: int | None, boot_id: str | None) -> None:
         row = (
             run.run_id,
             run.job_id,
@@ -79,6 +85,7 @@ class SqliteRunHistory:
             run.exit_code,
             run.output_tail,
             process_group_id,
+            boot_id,
         )
         with self._lock, self._connection:
             self._connection.execute(INSERT_RUN, row)

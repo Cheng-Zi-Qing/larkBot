@@ -7,6 +7,7 @@ from types import FrameType
 
 from bot import jobs_commands
 from jobs import wiring
+from jobs.boot_id import SysctlBootId
 from jobs.notify import LarkCliNotifier
 from jobs.ports import Notifier
 from jobs.settings import JobsSettings, load_settings
@@ -36,6 +37,7 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
         notifier=notifier or build_notifier(loaded.value),
         clock=wiring.SystemClock(),
         version=wiring.read_project_version(),
+        boot_id=SysctlBootId().current,
         parent_env=env,
     )
     jobs_commands.install(running.service)

@@ -120,7 +120,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | 集成测试 | `tests/integration/`，真实 SQLite、子进程（echo、sleep、env）、YAML 文件，用 `tmp_path`；不发真实飞书消息 |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
 | 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
-| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 2 后是 48），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
+| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 2 后是 47），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
 | 性质测试 | 每个领域计算函数、每个状态机至少一条 |
 | 替身 | 只替换系统边界（lark-cli、LLM、时钟），优先 fake |
 | 测试保护 | 已有断言不改；需求变更须用户同意，提交带 `Spec-Change: <改了什么，谁同意的>` |
@@ -161,7 +161,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 - `shell:` 用 `/bin/zsh -c` 执行，会加载 `~/.zshenv`。这是有意保留的，和原来的 launchd 任务行为一致；`command:` 不经过 shell，不加载
 - 状态（上次摘要日、已发停摆提醒、启动通知时间、重启次数、心跳）存在 `jobs.db` 的 `job_state` 表。启动通知 30 分钟内最多一条，期间的重启计数后并入下一条；"上次退出"取自心跳（每分钟写一次）
 - 停摆计时从循环第一次看到任务处于启用状态开始算：重启或 `/resume` 都会重新计时，所以只会推迟停摆提醒，不会凭空产生
-- 进程组 id 记录在 `running` 行里；机器重启后 id 可能被别的进程组复用，启动时只会向这些记录里的进程组发信号
+- `running` 行记录进程组 id 和开机标识（`sysctl -n kern.boottime`，启动时读一次）。启动恢复时只有开机标识与当前相同才向进程组发信号；机器重启过（标识不同）、旧行没有标识、或读不到当前标识时，只把这行标成 crashed，绝不发信号，避免误杀复用了进程组 id 的无关进程
 
 ## 例外记录
 

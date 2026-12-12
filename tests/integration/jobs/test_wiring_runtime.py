@@ -51,6 +51,7 @@ def test_started_runtime_announces_itself_and_runs_manual_jobs_for_real(tmp_path
         build_settings(tmp_path),
         notifier=notifier,
         clock=SystemClock(),
+        boot_id=lambda: "boot-1",
         version="9.9.9",
         parent_env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
     )
@@ -78,6 +79,7 @@ def test_shutdown_stops_the_scheduler_thread(tmp_path: Path) -> None:
         build_settings(tmp_path),
         notifier=RecordingNotifier(),
         clock=SystemClock(),
+        boot_id=lambda: "boot-1",
         version="1",
         parent_env={"PATH": "/usr/bin:/bin"},
     )
@@ -99,6 +101,7 @@ def test_jobs_run_from_a_missing_jobs_file_is_an_empty_scheduler(tmp_path: Path)
         settings,
         notifier=RecordingNotifier(),
         clock=SystemClock(),
+        boot_id=lambda: "boot-1",
         version="1",
         parent_env={},
     )
@@ -114,7 +117,14 @@ def test_invalid_jobs_file_at_startup_is_reported_to_the_owner(tmp_path: Path) -
     settings.jobs_file.write_text("jobs:\n  - id: Bad Id\n", encoding="utf-8")
     notifier = RecordingNotifier()
 
-    runtime = start(settings, notifier=notifier, clock=SystemClock(), version="1", parent_env={})
+    runtime = start(
+        settings,
+        notifier=notifier,
+        clock=SystemClock(),
+        boot_id=lambda: "boot-1",
+        version="1",
+        parent_env={},
+    )
     runtime.shutdown()
 
     assert AlertKind.CONFIG_INVALID in [alert.kind for alert in notifier.sent]
@@ -143,6 +153,7 @@ def test_shutdown_kills_running_jobs_and_returns_promptly(tmp_path: Path) -> Non
         settings,
         notifier=RecordingNotifier(),
         clock=SystemClock(),
+        boot_id=lambda: "boot-1",
         version="1",
         parent_env={"PATH": "/usr/bin:/bin"},
     )
@@ -178,10 +189,18 @@ def test_start_kills_orphans_left_by_a_previous_process_and_reports_them(tmp_pat
             output_tail="",
         ),
         process_group_id=orphan,
+        boot_id="boot-1",
     )
     notifier = RecordingNotifier()
 
-    runtime = start(settings, notifier=notifier, clock=SystemClock(), version="1", parent_env={})
+    runtime = start(
+        settings,
+        notifier=notifier,
+        clock=SystemClock(),
+        boot_id=lambda: "boot-1",
+        version="1",
+        parent_env={},
+    )
     runtime.shutdown()
 
     assert wait_until(lambda: _group_gone(orphan), seconds=5)

@@ -8,7 +8,15 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from jobs.model import OUTPUT_TAIL_BYTES, Alert, AlertKind, RunRecord, RunStatus, RunTrigger
+from jobs.model import (
+    OUTPUT_TAIL_BYTES,
+    Alert,
+    AlertKind,
+    RunningRun,
+    RunRecord,
+    RunStatus,
+    RunTrigger,
+)
 from jobs.policy import (
     build_digest,
     build_startup_notice,
@@ -43,6 +51,7 @@ INTERRUPTED_KEY = "interrupted_runs"
 STARTUP_NOTICE_INTERVAL = timedelta(minutes=30)
 INTERRUPTED_ON_SHUTDOWN = "larkBot 退出时中断"
 INTERRUPTED_ON_RESTART = "larkBot 重启时中断"
+INTERRUPTED_ON_REBOOT = "larkBot 重启时中断（机器已重启）"
 HEARTBEAT_INTERVAL = timedelta(minutes=1)
 
 
@@ -56,6 +65,7 @@ class JobsService:
         runner: CommandRunner,
         state: StateStore,
         process_groups: ProcessGroups,
+        boot_id: str | None,
         clock: Clock,
         new_run_id: Callable[[], str],
         submit: Callable[[Callable[[], object]], object],
@@ -66,6 +76,7 @@ class JobsService:
         self._runner = runner
         self._state = state
         self._process_groups = process_groups
+        self._boot_id = boot_id
         self._clock = clock
         self._new_run_id = new_run_id
         self._submit = submit
@@ -137,10 +148,17 @@ class JobsService:
 
     def recover_interrupted(self) -> None:
         leftovers = self._history.running_runs()
-        groups = [entry.process_group_id for entry in leftovers if entry.process_group_id]
-        self._process_groups.terminate(groups)
+        same_boot = [entry for entry in leftovers if self._same_boot(entry)]
+        self._process_groups.terminate(
+            [entry.process_group_id for entry in same_boot if entry.process_group_id]
+        )
         for entry in leftovers:
-            self._save_interrupted(entry.run, marker=INTERRUPTED_ON_RESTART)
+            rebooted = entry.boot_id is not None and entry.boot_id != self._boot_id
+            marker = INTERRUPTED_ON_REBOOT if rebooted else INTERRUPTED_ON_RESTART
+            self._save_interrupted(entry.run, marker=marker)
+
+    def _same_boot(self, entry: RunningRun) -> bool:
+        return self._boot_id is not None and entry.boot_id == self._boot_id
 
     def record_skip(self, job: JobSpec, *, status: RunStatus, scheduled_at: datetime) -> None:
         now = self._clock.now()
@@ -362,6 +380,7 @@ class JobsService:
                 output_tail="",
             ),
             process_group_id=group_id,
+            boot_id=self._boot_id,
         )
 
     def _crashed(

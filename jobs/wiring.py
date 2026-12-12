@@ -3,7 +3,7 @@ from __future__ import annotations
 import threading
 import tomllib
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -77,6 +77,7 @@ def start(
     notifier: Notifier,
     clock: Clock,
     version: str,
+    boot_id: Callable[[], str | None],
     parent_env: Mapping[str, str],
 ) -> RunningJobs:
     executor = ThreadPoolExecutor(max_workers=settings.max_workers, thread_name_prefix="jobs")
@@ -89,6 +90,7 @@ def start(
         notifier=notifier,
         state=SqliteStateStore(settings.db_path),
         process_groups=PosixProcessGroups(grace_seconds=TERMINATE_GRACE_SECONDS),
+        boot_id=boot_id(),
         runner=SubprocessCommandRunner(
             log_dir=settings.log_dir, clock=clock, parent_env=parent_env
         ),

@@ -82,3 +82,4 @@ class Alert:
 class RunningRun:
     run: RunRecord
     process_group_id: int | None
+    boot_id: str | None = None
