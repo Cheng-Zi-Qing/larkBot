@@ -14,7 +14,6 @@ from memory.summary import _get_summary_client
 _DOC_TOOLS = {
     "read_doc": "doc",
     "create_doc": "doc",
-    "edit_doc": "doc",
     "read_sheet": "sheet",
     "create_sheet": "sheet",
     "read_table": "bitable",

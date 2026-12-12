@@ -9,7 +9,6 @@ _CACHEABLE_TOOLS = {
     "web_search": lambda inp: f"web_search:{inp.get('query', '')}",
     "web_read": lambda inp: f"web_read:{inp.get('url', '')}",
     "web_research": lambda inp: f"web_research:{inp.get('query', '')}",
-    "read_doc": lambda inp: f"read_doc:{inp.get('doc', '')}",
     "read_sheet": lambda inp: f"read_sheet:{inp.get('sheet', '')}",
     "read_table": lambda inp: f"read_table:{inp.get('app_token', '')}:{inp.get('table_id', '')}",
 }
