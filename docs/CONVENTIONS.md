@@ -108,7 +108,9 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.card_update_failed` | 用回调 token 更新卡片失败；改为新发一张卡片 |
 | `bot.card_listener_started` | 按钮回调监听进程（`lark-cli event consume card.action.trigger`）已启动 |
 | `bot.card_listener_failed` | 按钮回调监听进程起不来；bot 照常运行，只是按钮没反应，回复“确认”仍然可用 |
-| `bot.card_listener_stop_failed` | 退出时给监听进程发 SIGTERM 失败 |
+| `bot.card_listener_exited` | 监听进程自己退出了（带 returncode）；按钮从此没反应，直到下次重启，回复“确认”仍然可用 |
+| `bot.card_listener_stop_failed` | 退出时给监听进程组发信号失败，或 SIGKILL 后仍没退出 |
+| `bot.inbox_failed` | 处理一条消息时抛了意外异常（比如回复确认后执行改动失败），带 message_id |
 | `bot.listening`、`bot.shutting_down` | 主循环开始读消息、收到退出信号 |
 | `bot.event_parse_failed` | 消息 consumer 输出了一行不是 JSON 的内容，已跳过 |
 
@@ -124,6 +126,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.invalid_schedule` | cron 或 `every` 写法无效 | `jobs.schedule.parse_schedule` |
 | `jobs.unknown_job` | 没有这个任务 id，或 jobs.yaml 不存在 | `jobs.service`、`jobs.store.set_enabled`、`jobs.store.remove` |
 | `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
+| `jobs.rewrite_invalid` | 暂停、恢复或删除后生成的 jobs.yaml 解析不了，没有写入，原文件不变 | `jobs.store.YamlJobsStore` |
 | `jobs.no_such_run` | 任务没有第 n 次运行记录 | `jobs.service.logs_text` |
 | `jobs.run_failed` | 运行过程中抛了意外异常（已记日志 `jobs.task_failed`） | `jobs.service.run_job` |
 | `jobs.closing` | larkBot 正在退出，不再接新任务 | `jobs.service.run_job`、`run_now` |

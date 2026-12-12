@@ -95,6 +95,11 @@ def dedup_check(message_id: str) -> bool:
     return False
 
 
+def seen(message_id: str) -> bool:
+    with _seen_lock:
+        return bool(message_id) and message_id in _seen_messages
+
+
 def _target(chat_id: str, reply_to: str | None) -> list[str]:
     if reply_to:
         return [LARK_CLI, "im", "+messages-reply", "--as", "bot", "--message-id", reply_to]

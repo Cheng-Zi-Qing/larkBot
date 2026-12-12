@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from typing import Any
 
@@ -70,10 +71,12 @@ def test_a_duplicate_answer_is_not_applied(
     transport.dedup_check("om-inbox-4")
     rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
 
-    inbox.handle_event(message("确认", message_id="om-inbox-4"))
+    event = message("确认", message_id="om-inbox-4")
+
+    inbox.handle_event(event)
 
     assert rig.job_ids() == ["a", "b"]
-    assert routed == []
+    assert routed == [event]
 
 
 def test_other_text_drops_the_proposal_and_reaches_the_agent(
@@ -109,3 +112,36 @@ def test_without_jobs_everything_goes_to_the_router(routed: list[dict[str, Any]]
     inbox.handle_event(event)
 
     assert routed == [event]
+
+
+def test_a_redelivered_request_does_not_drop_the_proposal_it_produced(
+    rig: Rig,  # noqa: F811
+    routed: list[dict[str, Any]],
+) -> None:
+    transport.dedup_check("om-inbox-8")
+    rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
+    event = message("把 Alpha 删掉", message_id="om-inbox-8")
+
+    inbox.handle_event(event)
+
+    assert routed == [event]
+    assert rig.pending.current(CHAT) is not None
+
+
+def test_a_failure_while_answering_is_logged(
+    rig: Rig,  # noqa: F811
+    routed: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    rig.control.propose(CHAT, JobChange(ChangeKind.PAUSE, "a"))
+
+    def explode(chat_id: str, text: str) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rig.control, "answer", explode)
+
+    with caplog.at_level(logging.ERROR):
+        inbox.handle_event(message("确认", message_id="om-inbox-9"))
+
+    assert "bot.inbox_failed" in caplog.text

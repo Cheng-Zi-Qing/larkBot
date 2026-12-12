@@ -70,14 +70,21 @@ class CardListener:
         self._thread.join(timeout)
 
     def stop(self) -> None:
-        try:
-            os.killpg(os.getpgid(self._process.pid), signal.SIGTERM)
-        except OSError:
-            logger.warning("bot.card_listener_stop_failed pid=%s", self._process.pid)
+        self._signal_group(signal.SIGTERM)
         try:
             self._process.wait(timeout=STOP_TIMEOUT_SECONDS)
         except subprocess.TimeoutExpired:
-            self._process.kill()
+            self._signal_group(signal.SIGKILL)
+            try:
+                self._process.wait(timeout=STOP_TIMEOUT_SECONDS)
+            except subprocess.TimeoutExpired:
+                logger.warning("bot.card_listener_stop_failed pid=%s", self._process.pid)
+
+    def _signal_group(self, signal_number: int) -> None:
+        try:
+            os.killpg(os.getpgid(self._process.pid), signal_number)
+        except OSError:
+            logger.warning("bot.card_listener_stop_failed pid=%s", self._process.pid)
 
 
 def start_card_listener(
@@ -96,14 +103,23 @@ def start_card_listener(
         logger.warning("bot.card_listener_failed error=%s", error)
         return None
     thread = threading.Thread(
-        target=_pump, args=(process.stdout, on_action), name="card-actions", daemon=True
+        target=_pump, args=(process, on_action), name="card-actions", daemon=True
     )
     thread.start()
     logger.info("bot.card_listener_started pid=%s", process.pid)
     return CardListener(process, thread)
 
 
-def _pump(stream: IO[str] | None, on_action: Callable[[CardAction], None]) -> None:
+def _pump(process: ListenerProcess, on_action: Callable[[CardAction], None]) -> None:
+    _handle_lines(process.stdout, on_action)
+    logger.warning(
+        "bot.card_listener_exited pid=%s returncode=%s",
+        process.pid,
+        process.wait(timeout=STOP_TIMEOUT_SECONDS),
+    )
+
+
+def _handle_lines(stream: IO[str] | None, on_action: Callable[[CardAction], None]) -> None:
     for line in stream or ():
         action = parse_card_action(line.strip()) if line.strip() else None
         if action is None:

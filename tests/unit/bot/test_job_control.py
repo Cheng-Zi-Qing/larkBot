@@ -167,7 +167,8 @@ def test_replying_confirm_applies_the_proposal(rig: Rig, caplog: pytest.LogCaptu
     rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
 
     with caplog.at_level(logging.INFO):
-        assert rig.control.wants_answer(OWNER, CHAT, "确认") is True
+        assert rig.control.awaits_answer(OWNER, CHAT) is True
+        assert rig.control.is_answer(CHAT, "确认") is True
         rig.control.answer(CHAT, "确认")
 
     assert rig.job_ids() == ["b"]
@@ -177,10 +178,26 @@ def test_replying_confirm_applies_the_proposal(rig: Rig, caplog: pytest.LogCaptu
     assert "bot.job_change_applied" in caplog.text
 
 
+def test_casual_agreement_does_not_delete(rig: Rig) -> None:
+    rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
+
+    assert rig.control.is_answer(CHAT, "好") is False
+    assert rig.job_ids() == ["a", "b"]
+
+
+def test_casual_agreement_is_enough_to_pause(rig: Rig) -> None:
+    rig.control.propose(CHAT, JobChange(ChangeKind.PAUSE, "a"))
+
+    assert rig.control.is_answer(CHAT, "好的") is True
+    rig.control.answer(CHAT, "好的")
+
+    assert rig.harness.source.current().jobs[0].enabled is False
+
+
 def test_replying_cancel_drops_the_proposal(rig: Rig) -> None:
     rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
 
-    assert rig.control.wants_answer(OWNER, CHAT, "算了") is True
+    assert rig.control.is_answer(CHAT, "算了") is True
     rig.control.answer(CHAT, "算了")
 
     assert rig.job_ids() == ["a", "b"]
@@ -188,31 +205,41 @@ def test_replying_cancel_drops_the_proposal(rig: Rig) -> None:
     assert rig.pending.current(CHAT) is None
 
 
-def test_any_other_reply_drops_the_proposal_and_goes_to_the_agent(rig: Rig) -> None:
+def test_other_text_is_not_an_answer_and_can_be_discarded(rig: Rig) -> None:
     rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
 
-    assert rig.control.wants_answer(OWNER, CHAT, "先别删，看看日志") is False
+    assert rig.control.is_answer(CHAT, "先别删，看看日志") is False
+    rig.control.discard(CHAT)
+
     assert rig.pending.current(CHAT) is None
     assert rig.job_ids() == ["a", "b"]
 
 
-def test_confirm_without_a_proposal_goes_to_the_agent(rig: Rig) -> None:
-    assert rig.control.wants_answer(OWNER, CHAT, "确认") is False
+def test_nothing_awaits_an_answer_without_a_proposal(rig: Rig) -> None:
+    assert rig.control.awaits_answer(OWNER, CHAT) is False
+    assert rig.control.is_answer(CHAT, "确认") is False
 
 
-def test_someone_else_cannot_confirm(rig: Rig) -> None:
+def test_someone_else_is_never_awaited(rig: Rig) -> None:
     rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
 
-    assert rig.control.wants_answer("ou_stranger", CHAT, "确认") is False
-    assert rig.pending.current(CHAT) is not None
+    assert rig.control.awaits_answer("ou_stranger", CHAT) is False
 
 
 def test_an_answer_after_expiry_says_so(rig: Rig) -> None:
     rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
-    assert rig.control.wants_answer(OWNER, CHAT, "确认") is True
     rig.harness.clock.advance(PROPOSAL_LIFETIME)
 
     rig.control.answer(CHAT, "确认")
+
+    assert header_of(rig.last_sent())[0] == "这个确认已失效"
+    assert rig.job_ids() == ["a", "b"]
+
+
+def test_an_answer_that_no_longer_fits_the_proposal_changes_nothing(rig: Rig) -> None:
+    rig.control.propose(CHAT, JobChange(ChangeKind.DELETE, "a"))
+
+    rig.control.answer(CHAT, "好")
 
     assert header_of(rig.last_sent())[0] == "这个确认已失效"
     assert rig.job_ids() == ["a", "b"]

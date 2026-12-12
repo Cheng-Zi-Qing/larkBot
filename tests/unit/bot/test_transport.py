@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from bot.transport import send_card, send_reply, update_card
+from bot.transport import dedup_check, seen, send_card, send_reply, update_card
 
 CHAT = "oc_chat"
 
@@ -152,3 +152,11 @@ def test_a_failed_card_update_is_logged(caplog: pytest.LogCaptureFixture) -> Non
 
     assert updated is False
     assert "bot.card_update_failed" in caplog.text
+
+
+def test_seen_peeks_without_recording() -> None:
+    assert seen("om-peek-1") is False
+    assert seen("om-peek-1") is False
+    dedup_check("om-peek-1")
+    assert seen("om-peek-1") is True
+    assert seen("") is False

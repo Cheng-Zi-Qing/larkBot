@@ -51,3 +51,18 @@ def test_a_confirmation_is_one_confirmation_word_and_trimmed_marks(text: str) ->
 @given(st.sampled_from(sorted(CONFIRM_WORDS)), st.text(alphabet="。！? \n", max_size=3))
 def test_trailing_punctuation_does_not_stop_a_confirmation(word: str, marks: str) -> None:
     assert parse_confirmation(f"{word}{marks}") is Answer.CONFIRM
+
+
+@pytest.mark.parametrize("text", ["确认", "确定。", " 确认！"])
+def test_a_strict_confirmation_takes_only_confirm_words(text: str) -> None:
+    assert parse_confirmation(text, strict=True) is Answer.CONFIRM
+
+
+@pytest.mark.parametrize("text", ["好", "好的", "可以", "ok", "是的"])
+def test_a_strict_confirmation_ignores_casual_agreement(text: str) -> None:
+    assert parse_confirmation(text, strict=True) is Answer.OTHER
+    assert parse_confirmation(text) is Answer.CONFIRM
+
+
+def test_cancel_words_cancel_in_strict_mode_too() -> None:
+    assert parse_confirmation("算了", strict=True) is Answer.CANCEL

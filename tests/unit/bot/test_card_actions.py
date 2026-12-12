@@ -122,3 +122,15 @@ def test_a_listener_that_cannot_start_is_logged(caplog: pytest.LogCaptureFixture
         assert start_card_listener(lambda action: None, spawn=spawn) is None
 
     assert "bot.card_listener_failed" in caplog.text
+
+
+def test_a_listener_that_ends_says_so(caplog: pytest.LogCaptureFixture) -> None:
+    process = FakeProcess([event_line()])
+
+    with caplog.at_level(logging.WARNING):
+        listener = start_card_listener(lambda action: None, spawn=lambda argv, **options: process)
+        assert listener is not None
+        listener.join()
+
+    assert "bot.card_listener_exited pid=4242 returncode=0" in caplog.text
+    assert process.waited is True

@@ -105,19 +105,22 @@ class JobControl:
             f"回复“确认”即可执行，{PROPOSAL_MINUTES} 分钟内有效。现在还没有执行。"
         )
 
-    def wants_answer(self, sender_id: str, chat_id: str, text: str) -> bool:
-        if sender_id != self._owner_open_id or self._pending.current(chat_id) is None:
-            return False
-        if parse_confirmation(text) is Answer.OTHER:
-            self._pending.discard(chat_id)
-            return False
-        return True
+    def awaits_answer(self, sender_id: str, chat_id: str) -> bool:
+        return sender_id == self._owner_open_id and self._pending.current(chat_id) is not None
+
+    def is_answer(self, chat_id: str, text: str) -> bool:
+        proposal = self._pending.current(chat_id)
+        return proposal is not None and _answer_to(proposal.change, text) is not Answer.OTHER
+
+    def discard(self, chat_id: str) -> None:
+        self._pending.discard(chat_id)
 
     def answer(self, chat_id: str, text: str) -> None:
         proposal = self._pending.take(chat_id)
-        if proposal is None:
+        reply = _answer_to(proposal.change, text) if proposal is not None else Answer.OTHER
+        if proposal is None or reply is Answer.OTHER:
             card = closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON)
-        elif parse_confirmation(text) is Answer.CONFIRM:
+        elif reply is Answer.CONFIRM:
             card = self._apply(proposal.change, source="text")
         else:
             card = self._cancelled(proposal.change)
@@ -198,6 +201,10 @@ class JobControl:
             change.job_id,
             code,
         )
+
+
+def _answer_to(change: JobChange, text: str) -> Answer:
+    return parse_confirmation(text, strict=change.kind is ChangeKind.DELETE)
 
 
 def _code_of(result: object) -> str:

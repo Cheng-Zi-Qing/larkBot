@@ -12,11 +12,13 @@ from bot.lifecycle import run_all
 from extensions import load_custom_tools
 
 LINE_EXCERPT_CHARS = 200
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
 
 logger = logging.getLogger(__name__)
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format=LOG_FORMAT)
     _validate_config()
     hooks.load_custom_hooks()
     load_custom_tools(config.TOOLS_CUSTOM_DIR)

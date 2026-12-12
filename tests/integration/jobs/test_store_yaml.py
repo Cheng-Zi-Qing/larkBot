@@ -3,6 +3,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
+from jobs import store as store_module
 from jobs.store import YamlJobsStore
 from shared.result import Err, Ok
 
@@ -367,3 +370,87 @@ def test_removing_the_first_job_drops_the_comment_above_it(tmp_path: Path) -> No
     assert text.index("# second job") < text.index("- id: beta")
     assert [job.id for job in store.current().jobs] == ["beta", "gamma"]
     assert errors == []
+
+
+def test_removing_the_only_job_with_a_trailing_comment_keeps_the_file_valid(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID.split("\n  # second job", maxsplit=1)[0] + "\n# tail\n", mtime=1_000_000_000)
+    store, errors = build_store(path)
+
+    removed = store.remove("alpha")
+
+    assert isinstance(removed, Ok)
+    assert store.current().jobs == ()
+    assert errors == []
+
+
+NESTED = """\
+jobs:
+  - id: alpha
+    name: Alpha
+    type: command
+    schedule: "0 * * * *"
+    command:
+      - echo
+      - a   # eol a
+
+  # about beta
+  - id: beta
+    name: Beta
+    type: command
+    schedule: "every 15m"
+    shell: "echo beta"
+    env:
+      X: "1"
+
+  # about gamma
+  - id: gamma
+    name: Gamma
+    type: command
+    schedule: "every 1h"
+    shell: "echo gamma"
+"""
+
+
+def test_a_comment_after_a_nested_value_moves_with_its_job(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, NESTED, mtime=1_000_000_000)
+    store, errors = build_store(path)
+
+    store.remove("beta")
+
+    text = path.read_text(encoding="utf-8")
+    assert "# about beta" not in text
+    assert "# eol a" in text
+    assert text.index("# about gamma") < text.index("- id: gamma")
+    assert [job.id for job in store.current().jobs] == ["alpha", "gamma"]
+    assert errors == []
+
+
+def test_removing_the_last_job_after_a_nested_value_drops_its_comment(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, NESTED.split("\n  # about gamma", maxsplit=1)[0] + "\n", mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    store.remove("beta")
+
+    text = path.read_text(encoding="utf-8")
+    assert "# about beta" not in text
+    assert text.rstrip().endswith("- a   # eol a")
+
+
+def test_a_rewrite_that_would_not_parse_is_not_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, _ = build_store(path)
+    monkeypatch.setattr(store_module, "parse_jobs_file", lambda text: Err("jobs.invalid_yaml", "x"))
+
+    removed = store.remove("alpha")
+
+    assert isinstance(removed, Err)
+    assert removed.code == "jobs.rewrite_invalid"
+    assert path.read_text(encoding="utf-8") == VALID
