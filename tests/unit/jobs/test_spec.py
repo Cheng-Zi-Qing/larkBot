@@ -165,3 +165,33 @@ def test_yaml_syntax_error_reports_the_line() -> None:
 
     assert error.code == "jobs.invalid_yaml"
     assert "行" in error.message
+
+
+def test_yaml_is_loaded_safely_so_python_tags_are_rejected() -> None:
+    error = error_of("jobs: !!python/object/apply:os.system ['echo pwned']\n")
+
+    assert error.code == "jobs.invalid_yaml"
+
+
+def test_yaml_error_reports_the_exact_line() -> None:
+    error = error_of("timezone: UTC\njobs:\n  - id: [unclosed\n")
+
+    assert error.message.startswith("YAML 语法错误，第 4 行")
+
+
+def test_several_problems_are_listed_separated_by_semicolons() -> None:
+    text = MINIMAL_JOB.replace('"0 * * * *"', '"61 * * * *"') + "    timeout: soon\n"
+
+    message = error_of(text).message
+
+    assert message.count("; ") == 1
+    assert message.startswith("jobs[0].")
+    assert "Value error" not in message
+
+
+def test_root_level_errors_are_reported_against_the_root() -> None:
+    assert error_of("- a\n").message.startswith("(root): ")
+
+
+def test_top_level_field_paths_have_no_leading_dot() -> None:
+    assert error_of('digest_at: "9am"\n').message.startswith("digest_at: ")

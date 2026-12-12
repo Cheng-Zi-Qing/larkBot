@@ -140,11 +140,8 @@ def test_success_report_shows_name_duration_and_last_lines() -> None:
     )
 
     assert alert.kind is AlertKind.SUCCESS_REPORT
-    assert "Hourly" in alert.text
-    assert "5.0" in alert.text
-    assert "fetched 29" in alert.text
-    assert f"fetched {30 - SUCCESS_REPORT_LINES}" in alert.text
-    assert f"fetched {29 - SUCCESS_REPORT_LINES}\n" not in alert.text
+    expected_lines = "\n".join(f"fetched {n}" for n in range(30 - SUCCESS_REPORT_LINES, 30))
+    assert alert.text == f"运行报告：Hourly\n耗时 5.0 秒\n{expected_lines}"
 
 
 def test_recovery_and_success_report_are_both_sent() -> None:
@@ -159,7 +156,10 @@ def test_recovery_and_success_report_are_both_sent() -> None:
 def test_overlap_alert_is_sent_the_first_time() -> None:
     run = build_run(status=RunStatus.SKIPPED_OVERLAP, exit_code=None, output_tail="")
 
-    assert kinds(decide_run_alerts(run, previous=[], job=build_job())) == [AlertKind.OVERLAP]
+    [alert] = decide_run_alerts(run, previous=[], job=build_job(name="Nightly"))
+
+    assert alert.kind is AlertKind.OVERLAP
+    assert alert.text == "Nightly 上一次还没跑完，本次触发已跳过（run_id=run-1）"
 
 
 def test_overlap_alert_is_rate_limited_to_once_per_hour() -> None:
@@ -318,8 +318,15 @@ def test_digest_counts_successes_and_failures_per_job() -> None:
 
     assert digest.kind is AlertKind.DIGEST
     assert digest.idempotency_key == "digest:2026-12-11"
-    assert "Alpha: 成功 2 次，失败 1 次" in digest.text
-    assert "Beta: 成功 0 次，失败 0 次，疑似停摆" in digest.text
+    assert digest.text == (
+        "日报 2026-12-11\n- Alpha: 成功 2 次，失败 1 次\n- Beta: 成功 0 次，失败 0 次，疑似停摆"
+    )
+
+
+def test_digest_does_not_flag_jobs_that_are_not_stalled() -> None:
+    digest = build_digest([build_job(name="Alpha")], runs_24h=[], now=T0)
+
+    assert digest.text == "日报 2026-12-11\n- Alpha: 成功 0 次，失败 0 次"
 
 
 def test_digest_marks_paused_jobs() -> None:
@@ -329,7 +336,7 @@ def test_digest_marks_paused_jobs() -> None:
 
 
 def test_digest_with_no_jobs_says_so() -> None:
-    assert "没有配置任何任务" in build_digest([], runs_24h=[], now=T0).text
+    assert build_digest([], runs_24h=[], now=T0).text == "日报 2026-12-11\n没有配置任何任务"
 
 
 def test_startup_notice_lists_version_last_stop_and_missed_jobs() -> None:
@@ -342,12 +349,13 @@ def test_startup_notice_lists_version_last_stop_and_missed_jobs() -> None:
     assert notice.kind is AlertKind.STARTUP
     assert notice.job_id is None
     assert notice.idempotency_key == f"startup:{(T0 + HOUR).isoformat()}"
-    for expected in ("0.2.0", "job-a", T0.isoformat()):
-        assert expected in notice.text
+    assert notice.text == (
+        f"larkBot 已启动，版本 0.2.0，上次退出 {T0.isoformat()}\n"
+        f"停机期间错过的任务：\n- job-a 计划于 {T0.isoformat()}"
+    )
 
 
 def test_startup_notice_handles_first_start_without_missed_jobs() -> None:
     notice = build_startup_notice(version="0.2.0", started_at=T0, last_stop_at=None, missed=[])
 
-    assert "首次启动" in notice.text
-    assert "错过" not in notice.text
+    assert notice.text == "larkBot 已启动，版本 0.2.0，首次启动"

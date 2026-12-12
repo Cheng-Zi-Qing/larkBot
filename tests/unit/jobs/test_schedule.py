@@ -51,6 +51,19 @@ def test_parse_duration_error_has_a_stable_code() -> None:
     )
 
 
+def test_invalid_cron_error_names_the_expression() -> None:
+    result = parse_schedule("61 * * * *")
+
+    assert isinstance(result, Err)
+    assert result.message.startswith("cron 表达式无效: 61 * * * *")
+
+
+def test_invalid_interval_error_explains_the_duration_format() -> None:
+    assert parse_schedule("every soon") == Err(
+        "jobs.invalid_schedule", "时长格式应为 30s、15m、3h 或 1d，收到: soon"
+    )
+
+
 def test_five_field_cron_is_a_cron_schedule() -> None:
     assert parse_schedule("0 * * * *") == Ok(CronSchedule("0 * * * *"))
 

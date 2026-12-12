@@ -13,6 +13,8 @@ class InMemoryRunHistory:
         self.runs.append(run)
 
     def recent(self, job_id: str, *, limit: int) -> list[RunRecord]:
+        if limit < 1:
+            raise ValueError(f"limit must be positive, got {limit}")
         own = [run for run in self.runs if run.job_id == job_id]
         return sorted(own, key=lambda run: run.started_at, reverse=True)[:limit]
 

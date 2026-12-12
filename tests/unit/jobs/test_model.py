@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from jobs.model import OUTPUT_TAIL_BYTES, RunRecord, RunStatus, RunTrigger
 from shared.errors import InvariantError
@@ -56,3 +58,22 @@ def test_output_tail_limit_counts_bytes_not_characters() -> None:
 def test_naive_times_are_rejected(field: str) -> None:
     with pytest.raises(InvariantError):
         build_run(**{field: START.replace(tzinfo=None)})
+
+
+@given(
+    finished_offset=st.integers(min_value=-3600, max_value=3600),
+    tail_length=st.integers(min_value=0, max_value=OUTPUT_TAIL_BYTES + 50),
+)
+def test_a_run_record_exists_only_when_its_invariants_hold(
+    finished_offset: int, tail_length: int
+) -> None:
+    valid = finished_offset >= 0 and tail_length <= OUTPUT_TAIL_BYTES
+
+    try:
+        build_run(
+            finished_at=START + timedelta(seconds=finished_offset), output_tail="a" * tail_length
+        )
+    except InvariantError:
+        assert not valid
+    else:
+        assert valid

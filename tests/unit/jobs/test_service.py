@@ -123,9 +123,21 @@ def test_manual_run_always_reports_its_result() -> None:
         )
         harness.clock.advance(HOUR)
 
-    assert len(harness.notifier.sent) >= 3
-    assert harness.kinds()[-1] in {AlertKind.RECOVERY, AlertKind.SUCCESS_REPORT}
-    assert AlertKind.SUCCESS_REPORT in harness.kinds()
+    assert harness.kinds() == [
+        AlertKind.FAILURE,
+        AlertKind.REPEAT_FAILURE,
+        AlertKind.RECOVERY,
+        AlertKind.SUCCESS_REPORT,
+    ]
+
+
+def test_manual_failure_is_reported_even_when_the_job_mutes_failures() -> None:
+    harness = build_harness(build_job(notify={"on_failure": False}))
+    harness.runner.queue(RunStatus.FAILED)
+
+    harness.service.run_job("job-a", trigger=RunTrigger.MANUAL, scheduled_at=T0)
+
+    assert harness.kinds() == [AlertKind.FAILURE]
 
 
 def test_run_is_kept_even_when_the_notifier_fails() -> None:
@@ -448,3 +460,114 @@ def test_config_invalid_notice_is_sent() -> None:
     [alert] = harness.notifier.sent
     assert alert.kind is AlertKind.CONFIG_INVALID
     assert "jobs[0].timeout" in alert.text
+
+
+def test_skip_record_has_a_fresh_run_id_and_no_output() -> None:
+    harness = build_harness()
+    job = harness.source.current().jobs[0]
+
+    harness.service.record_skip(job, status=RunStatus.MISSED, scheduled_at=T0 - HOUR)
+
+    [run] = harness.history.runs
+    assert run.run_id == "run-1"
+    assert run.trigger is RunTrigger.SCHEDULE
+    assert run.output_tail == ""
+    assert run.exit_code is None
+    assert run.scheduled_at == T0 - HOUR
+    assert run.started_at == T0
+
+
+def test_stall_baseline_is_the_recorded_last_success_even_on_the_first_check() -> None:
+    harness = build_harness(stalled_job(), now=T0 + 10 * HOUR)
+    harness.history.save(build_run_at(T0, run_id="old", status=RunStatus.OK))
+
+    harness.service.check_stalls(harness.clock.now())
+
+    assert harness.kinds() == [AlertKind.STALLED]
+
+
+def test_each_job_gets_its_own_first_seen_baseline() -> None:
+    first = build_job(id="a", expect_success_within=timedelta(hours=3))
+    second = build_job(id="b", expect_success_within=timedelta(hours=3))
+    harness = build_harness(first, second)
+    harness.service.check_stalls(T0)
+    harness.source.replace_jobs(first, second)
+    harness.clock.advance(timedelta(hours=3, minutes=1))
+
+    harness.service.check_stalls(harness.clock.now())
+
+    assert sorted(alert.job_id or "" for alert in harness.notifier.sent) == ["a", "b"]
+
+
+def test_digest_is_sent_at_exactly_the_configured_minute() -> None:
+    harness = build_harness(now=datetime(2026, 12, 11, 9, 0, tzinfo=UTC))
+
+    harness.service.maybe_send_digest(harness.clock.now())
+
+    assert harness.kinds() == [AlertKind.DIGEST]
+
+
+def test_manual_digest_key_is_prefixed_and_unique_per_moment() -> None:
+    harness = build_harness()
+
+    harness.service.digest_now()
+
+    assert harness.notifier.sent[0].idempotency_key.startswith("digest:2026-12-11:manual:")
+
+
+def test_manual_digest_confirms_with_a_short_message() -> None:
+    assert build_harness().service.digest_now() == Ok("日报已发送")
+
+
+def test_digest_lists_jobs_that_were_flagged_as_stalled() -> None:
+    harness = build_harness(stalled_job(), now=datetime(2026, 12, 11, 9, 30, tzinfo=UTC))
+    harness.service.check_stalls(harness.clock.now() - 4 * HOUR)
+    harness.service.check_stalls(harness.clock.now())
+
+    harness.service.maybe_send_digest(harness.clock.now())
+
+    digest = next(a for a in harness.notifier.sent if a.kind is AlertKind.DIGEST)
+    assert "疑似停摆" in digest.text
+
+
+def test_invalid_config_notice_has_its_own_key_prefix() -> None:
+    harness = build_harness()
+
+    harness.service.report_invalid_config(Err("jobs.invalid_spec", "bad"))
+
+    assert harness.notifier.sent[0].idempotency_key.startswith("config_invalid:")
+
+
+def test_missing_run_message_names_the_job_and_position() -> None:
+    result = build_harness().service.logs_text("job-a", nth=3)
+
+    assert result == Err("jobs.no_such_run", "job-a 没有第 3 次运行记录")
+
+
+def test_pause_and_resume_confirm_with_the_job_name() -> None:
+    harness = build_harness()
+
+    assert harness.service.pause("job-a") == Ok("已暂停 Job A")
+    assert harness.service.resume("job-a") == Ok("已恢复 Job A")
+
+
+def test_run_now_on_a_running_job_explains_why() -> None:
+    harness = build_harness()
+    replies: list[object] = []
+    harness.runner.during_run = lambda: replies.append(harness.service.run_now("job-a"))
+
+    run_ok(harness)
+
+    assert replies == [Err("jobs.already_running", "job-a 正在运行，等它跑完再试")]
+
+
+def test_failed_alert_delivery_is_logged_with_kind_and_code(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    harness = build_harness()
+    harness.notifier.failing = True
+    harness.runner.queue(RunStatus.FAILED)
+
+    run_ok(harness)
+
+    assert "kind=failure code=jobs.notify_failed" in caplog.text
