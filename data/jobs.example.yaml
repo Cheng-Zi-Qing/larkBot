@@ -1,3 +1,5 @@
+# shell: 用 /bin/zsh -c 执行，会加载 ~/.zshenv；command: 不经过 shell。
+# 留下后台子进程并占着标准输出的命令，会一直算运行中，直到子进程退出或超时。
 timezone: Asia/Shanghai
 digest_at: "09:00"
 jobs:

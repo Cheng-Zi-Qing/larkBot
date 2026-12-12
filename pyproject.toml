@@ -105,7 +105,7 @@ omit = ["tests/*", "scripts/*", ".venv/*", "mutants/*"]
 
 [tool.coverage.report]
 skip_empty = true
-fail_under = 46
+fail_under = 48
 
 [tool.mypy]
 strict = true
@@ -161,7 +161,7 @@ name = "jobs layers point inward"
 type = "layers"
 layers = [
     "jobs.wiring",
-    "jobs.loop | jobs.store | jobs.history | jobs.notify | jobs.runner",
+    "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.process_groups",
     "jobs.service",
     "jobs.ports",
     "jobs.policy | jobs.views",
@@ -179,6 +179,8 @@ forbidden_modules = [
     "jobs.ports",
     "jobs.store",
     "jobs.history",
+    "jobs.state",
+    "jobs.process_groups",
     "jobs.notify",
     "jobs.runner",
     "jobs.loop",
@@ -197,6 +199,8 @@ source_modules = ["jobs.service"]
 forbidden_modules = [
     "jobs.store",
     "jobs.history",
+    "jobs.state",
+    "jobs.process_groups",
     "jobs.notify",
     "jobs.runner",
     "jobs.loop",

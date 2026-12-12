@@ -64,7 +64,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 ```text
 组装      jobs.wiring（被 bot.jobs_runtime 调用）
-基础设施  jobs.loop  jobs.store  jobs.history  jobs.notify  jobs.runner
+基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.process_groups
 业务      jobs.service
 端口      jobs.ports（Protocol）
 领域      jobs.policy  jobs.views  jobs.spec  jobs.schedule  jobs.model
@@ -82,6 +82,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | 事件 | 什么时候打 |
 |---|---|
 | `bot.sender_rejected` | 收到的消息不是 `OWNER_OPEN_ID` 发的，已丢弃（写进 `errors` 日志） |
+| `jobs.run_crashed` | 一次运行抛了意外异常，已记成 crashed 并照常提醒 |
 | `jobs.tick_failed` | 调度循环一次 tick 抛了意外错误，记录后继续下一次 |
 | `jobs.alert_send_failed` | 提醒发送失败（带 kind 和错误码），不影响运行记录 |
 
@@ -96,6 +97,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.invalid_duration` | 时长格式不是 `30s` `15m` `3h` `1d` | `jobs.schedule.parse_duration` |
 | `jobs.invalid_schedule` | cron 或 `every` 写法无效 | `jobs.schedule.parse_schedule` |
 | `jobs.unknown_job` | 没有这个任务 id | `jobs.service`、`jobs.store.set_enabled` |
+| `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
 | `jobs.no_such_run` | 任务没有第 n 次运行记录 | `jobs.service.logs_text` |
 | `jobs.already_running` | `/run` 时任务还在运行 | `jobs.service.run_now` |
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
@@ -118,7 +120,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | 集成测试 | `tests/integration/`，真实 SQLite、子进程（echo、sleep、env）、YAML 文件，用 `tmp_path`；不发真实飞书消息 |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
 | 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
-| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 2 后是 46），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际 98%） |
+| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 2 后是 48），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
 | 性质测试 | 每个领域计算函数、每个状态机至少一条 |
 | 替身 | 只替换系统边界（lark-cli、LLM、时钟），优先 fake |
 | 测试保护 | 已有断言不改；需求变更须用户同意，提交带 `Spec-Change: <改了什么，谁同意的>` |
@@ -144,13 +146,22 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | N 次连续失败产生的提醒数等于 `1 + (N-1)//repeat_every` | `jobs.policy.decide_run_alerts` | `test_failure_alert_count_follows_the_repeat_schedule` |
 | 同一历史里所有提醒的幂等键两两不同 | `jobs.policy`（键 `job:<run_id>:<kind>`） | `test_idempotency_keys_are_unique_across_a_history` |
 | `next_fire` 的结果严格晚于 `after`、带时区，连续调用单调递增 | `jobs.schedule.next_fire` | `test_cron_next_fire_is_strictly_later_and_timezone_aware`、`test_cron_fire_times_keep_advancing`、`test_interval_next_fire_is_strictly_later` |
-| 同一任务不重叠运行（重叠记 `skipped_overlap`） | `jobs.service.is_running` + `jobs.loop` | `test_overlapping_fire_is_skipped_with_a_record`（示例测试） |
+| 同一任务不重叠运行，含排队中的（重叠记 `skipped_overlap`） | `jobs.service.try_claim`（提交时占位，运行结束释放） + `jobs.loop` | `test_a_fire_that_is_still_queued_blocks_the_next_fire_of_the_same_job`（示例测试） |
+| 重启后不重复触发，也不留孤儿进程 | 运行开始时写 `running` 行（含进程组），启动时 `recover_interrupted` 杀掉并标 crashed，计划时间仍算已处理 | `test_an_interrupted_run_still_counts_as_the_handled_fire_after_a_restart`、`test_start_kills_orphans_left_by_a_previous_process_and_reports_them`（示例测试） |
 
 ## 已知失败模式
 
 | 日期 | 犯了什么错 | 拦截方式（规则名或测试名） |
 |---|---|---|
 | 2026-12-11 | ruff 的 import 排序改变了副作用导入的顺序，发给 LLM 的工具列表和工作流匹配顺序跟着变了 | `tests/unit/test_registration_order.py`（对照 golden 文件）；相关 import 用 `# isort: off/on` 固定 |
+
+## 任务运行的约定
+
+- 任务命令如果留下后台子进程并让它们继续占着标准输出，这次运行会一直算"运行中"，直到子进程退出，并最终触发超时。想后台运行的命令要把输出重定向走
+- `shell:` 用 `/bin/zsh -c` 执行，会加载 `~/.zshenv`。这是有意保留的，和原来的 launchd 任务行为一致；`command:` 不经过 shell，不加载
+- 状态（上次摘要日、已发停摆提醒、启动通知时间、重启次数、心跳）存在 `jobs.db` 的 `job_state` 表。启动通知 30 分钟内最多一条，期间的重启计数后并入下一条；"上次退出"取自心跳（每分钟写一次）
+- 停摆计时从循环第一次看到任务处于启用状态开始算：重启或 `/resume` 都会重新计时，所以只会推迟停摆提醒，不会凭空产生
+- 进程组 id 记录在 `running` 行里；机器重启后 id 可能被别的进程组复用，启动时只会向这些记录里的进程组发信号
 
 ## 例外记录
 
