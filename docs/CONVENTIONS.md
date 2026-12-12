@@ -132,7 +132,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 |---|---|
 | 单元测试 | `tests/unit/`，镜像源码目录 |
 | 集成测试 | `tests/integration/`，真实 SQLite、子进程（echo、sleep、env）、YAML 文件，用 `tmp_path`；不发真实飞书消息 |
-| 部署脚本 | `tests/integration/deploy/`：tmp 里的临时 git 仓库，PATH 前面放假的 uv、lark-cli、launchctl 和 ctl（`LARKBOT_CTL`），用 `plutil -lint` 检查渲染出的 plist；绝不调用真实的 launchctl 和 ctl.sh |
+| 部署脚本 | `tests/integration/deploy/`：tmp 里的临时 git 仓库，PATH 前面放假的 uv、lark-cli、launchctl，脚本用 `/bin/bash`（macOS 的 3.2）加 `LANG=en_US.UTF-8` 运行，用 `plutil -lint` 检查渲染出的 plist；旧 bot 进程用测试自己起的假进程；绝不调用真实的 launchctl、ctl.sh，也不用 pkill |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
 | 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
 | 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 3 后是 50），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |

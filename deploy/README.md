@@ -12,7 +12,15 @@ deploy/install.sh --dry-run    # 只检查和渲染，不改动任何东西
 deploy/install.sh
 ```
 
-安装脚本按顺序做：检查工具、拒绝在已跟踪文件有改动时继续（退出码 2，会列出文件）、检查 `.env`（缺项退出码 3）、`uv sync --frozen`、停掉 `scripts/ctl.sh` 启动的旧进程、渲染并安装 plist、`launchctl bootout` 再 `bootstrap`、打印状态和日志末尾。可以重复执行。
+安装脚本按顺序做：
+
+1. 检查工具；已跟踪文件有改动时拒绝继续（退出码 2，会列出文件）；检查 `.env`（缺项退出码 3）
+2. 渲染 plist 并用 `plutil -lint` 检查。plist 的 PATH 是固定的基础路径加上安装时 `lark-cli`、`node`、`uv` 所在的目录，并确认 launchd 用这个 PATH 能找到 `lark-cli`
+3. `uv sync --frozen`，然后用仓库的 `.env` 跑启动自检（`config.validate()`），不通过就退出（退出码 3），此时还没有停任何进程、没有安装任何东西
+4. 停掉 `scripts/ctl.sh` 启动的旧 bot：只在 `run/bot.pid` 指向的进程命令行正好是 `<仓库>/.venv/bin/python -m bot` 时才动它，向它发 SIGTERM，等它退出，再停它名下的 `lark-cli` 子进程；pid 文件指向别的进程时不会动
+5. 安装 plist，`launchctl bootout`，等旧任务真正退出（最多 65 秒）后 `bootstrap`，打印状态和日志末尾
+
+可以重复执行。
 
 `data/jobs.yaml` 不存在时调度器空跑，脚本不会替你创建，参考 `data/jobs.example.yaml`。
 
@@ -22,10 +30,10 @@ deploy/install.sh
 
 这台机器上自己加的东西不要改仓库里已跟踪的文件，放进下面两处（都不进 git）：
 
-- `tools_custom/`：放工具模块。启动时在全部内置工具之后加载每个不以 `_` 开头的 `*.py`，模块里用 `tools.register(tools.ToolDef(...))` 注册。参考 `tools_custom/example.py.txt`。加载失败的模块会被跳过，日志里搜 `bot.custom_tool_failed`。目录位置用 `TOOLS_CUSTOM_DIR` 改
+- `tools_custom/`：放工具模块。启动时在全部内置工具之后加载每个不以 `_` 开头的 `*.py`，模块里用 `tools.register(tools.ToolDef(...))` 注册。参考 `tools_custom/example.py.txt`。加载失败（抛异常、`sys.exit`、和已有工具同名、schema 缺 name/description 或 input_schema 不是 object）的模块会整体回滚并跳过，日志里搜 `bot.custom_tool_failed`、`bot.custom_tool_conflict`、`bot.custom_tool_invalid`。目录位置用 `TOOLS_CUSTOM_DIR` 改
 - `personas_custom/rules.md`：存在时，内容追加在所有角色的基础规则之后。位置用 `PERSONA_RULES_FILE` 改
 
-已经直接改了已跟踪文件（例如包装脚本的 `evalcases_status` 工具）时，`install.sh` 和 `upgrade.sh` 会拒绝继续并列出文件。处理办法：把改动挪进 `tools_custom/`，再 `git checkout -- <文件>` 还原；或者提交到当前分支。
+已经直接改了已跟踪文件（例如包装脚本的 `evalcases_status` 工具）时，`install.sh` 和 `upgrade.sh` 会拒绝继续并列出文件。处理办法：把改动挪进 `tools_custom/`，再 `git checkout -- <文件>` 还原。
 
 ## 升级
 
@@ -43,7 +51,7 @@ uv sync --frozen
 launchctl kickstart -k gui/$(id -u)/com.larkbot.agent
 ```
 
-回滚后仓库处于 detached HEAD，`upgrade.sh` 的 `git pull` 会失败。恢复升级：`git switch main`。
+回滚后仓库处于 detached HEAD，`upgrade.sh` 会提示先 `git switch main`。
 
 ## 看日志、状态、停用
 

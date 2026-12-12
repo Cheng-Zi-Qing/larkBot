@@ -75,3 +75,13 @@ def test_an_agent_that_is_not_installed_points_to_install(
 
     assert outcome.returncode != 0
     assert "install.sh" in outcome.output
+
+
+def test_a_detached_head_is_reported_with_the_way_out(world: DeployWorld) -> None:
+    world.git("checkout", "-q", "--detach")
+
+    outcome = world.run("upgrade.sh")
+
+    assert outcome.returncode != 0
+    assert "git switch main" in outcome.output
+    assert outcome.calls == []
