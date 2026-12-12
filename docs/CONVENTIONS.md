@@ -112,6 +112,10 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.card_listener_stop_failed` | 退出时给监听进程组发信号失败，或 SIGKILL 后仍没退出 |
 | `bot.inbox_failed` | 处理一条消息时抛了意外异常（比如回复确认后执行改动失败），带 message_id |
 | `bot.listening`、`bot.shutting_down` | 主循环开始读消息、收到退出信号 |
+| `bot.message_received` | router 把一条消息交给 agent（request_id、sender_id、内容前 80 字） |
+| `bot.duplicate_skipped`、`bot.duplicate_content_skipped` | 重复投递的消息，或和正在执行的任务内容相同的消息，已跳过 |
+| `bot.intent_classified` | 有任务在执行时，新消息的意图分类结果 |
+| `bot.cancelled_reply_dropped`、`bot.cancelled_error_dropped` | 任务已被取消，丢弃它的回复或异常 |
 | `bot.event_parse_failed` | 消息 consumer 输出了一行不是 JSON 的内容，已跳过 |
 
 ## 错误码
