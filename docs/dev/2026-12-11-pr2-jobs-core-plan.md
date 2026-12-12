@@ -49,10 +49,19 @@
 
 ```python
 @dataclass(frozen=True)
-class Ok(Generic[T]): value: T
+class Ok(Generic[T]):
+    value: T
+
+
 @dataclass(frozen=True)
-class Err: code: str; message: str
+class Err:
+    code: str
+    message: str
+
+
 type Result[T] = Ok[T] | Err
+
+
 class InvariantError(Exception): ...
 ```
 
@@ -107,17 +116,27 @@ def build_startup_notice(*, version: str, last_stop_at: datetime | None, missed:
 ```python
 class RunHistory(Protocol):
     def save(self, run: RunRecord) -> None: ...
-    def recent(self, job_id: str, *, limit: int) -> list[RunRecord]: ...       # 时间倒序
+    def recent(self, job_id: str, *, limit: int) -> list[RunRecord]: ...  # 时间倒序
     def since(self, started_after: datetime) -> list[RunRecord]: ...
     def last_scheduled_at(self, job_id: str) -> datetime | None: ...
     def last_success_at(self, job_id: str) -> datetime | None: ...
+
+
 class Notifier(Protocol):
     def send(self, alert: Alert) -> Result[None]: ...
+
+
 class CommandRunner(Protocol):
-    def run(self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime) -> RunRecord: ...
+    def run(
+        self, job: JobSpec, *, run_id: str, trigger: RunTrigger, scheduled_at: datetime
+    ) -> RunRecord: ...
+
+
 class JobsSource(Protocol):
     def current(self) -> JobsFile: ...
     def set_enabled(self, job_id: str, *, enabled: bool) -> Result[None]: ...
+
+
 class Clock(Protocol):
     def now(self) -> datetime: ...
 ```
@@ -165,7 +184,7 @@ class Clock(Protocol):
 
 ### 第 8 步：人设职责边界
 
-在 `config._BASE_PROMPT` 末尾加：
+在 `personas/base.py` 的 `BASE_RULES` 末尾加（运行时系统提示词由 `personas.build_system_prompt` 用 `BASE_RULES` 拼出，`config._BASE_PROMPT` 不动）：
 
 > 你不能自己安排定时执行或定时汇报，也不能在对话结束后主动发消息。定时任务和定时汇报只由 data/jobs.yaml 定义，用户用 /jobs 查看、/pause /resume 暂停恢复。用户要求定时做某事时，告诉他把任务写进 jobs.yaml（给出可直接粘贴的 YAML 片段），不要说"已记下"或答应以后主动汇报。
 
