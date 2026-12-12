@@ -130,3 +130,28 @@ def test_main_installs_the_sigterm_handler_and_stops_jobs_before_anything_else(
 
     assert handler is not signal.SIG_DFL
     assert order == ["jobs", "consumer"]
+
+
+def test_jobs_are_stopped_even_when_the_consumer_fails_to_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in environment(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    notifier = RecordingNotifier()
+
+    with (
+        patch("bot.consumer.start_event_consumer", side_effect=RuntimeError("no consumer")),
+        patch("bot.consumer.shutdown_consumer") as stop_consumer,
+        patch("bot.jobs_runtime.build_notifier", return_value=notifier),
+        patch("config.validate"),
+        patch("hooks.load_custom_hooks"),
+    ):
+        try:
+            with pytest.raises(RuntimeError, match="no consumer"):
+                run_main()
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    assert jobs_commands.reply_for("/jobs") == "定时任务未启用"
+    stop_consumer.assert_not_called()

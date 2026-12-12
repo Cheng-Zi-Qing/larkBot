@@ -29,11 +29,13 @@ def main():
     config.validate()
     hooks.load_custom_hooks()
     install_sigterm_handler()
-    jobs_runtime = start_jobs_runtime(os.environ)
-    proc = start_event_consumer()
-    print("[BOT] Listening for messages...", file=sys.stderr)
+    jobs_runtime = None
+    proc = None
 
     try:
+        jobs_runtime = start_jobs_runtime(os.environ)
+        proc = start_event_consumer()
+        print("[BOT] Listening for messages...", file=sys.stderr)
         for line in proc.stdout:
             line = line.strip()
             if not line:
@@ -46,9 +48,11 @@ def main():
     except KeyboardInterrupt:
         print("\n[BOT] Shutting down...", file=sys.stderr)
     finally:
-        jobs_runtime.shutdown()
+        if jobs_runtime is not None:
+            jobs_runtime.shutdown()
         shutdown()
-        shutdown_consumer(proc)
+        if proc is not None:
+            shutdown_consumer(proc)
 
 
 if __name__ == "__main__":
