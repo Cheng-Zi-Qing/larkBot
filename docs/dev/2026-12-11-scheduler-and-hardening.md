@@ -296,18 +296,23 @@ jobs:
 
 **2026-12-11 调整**：PR 1 合并后，你在飞书里发现 bot 会口头答应"每小时汇报"却做不到，要求先把定时执行和定时汇报做出来。所以把原来的 PR 6（jobs 核心）和 PR 7（部署）提到 PR 2、PR 3，拆文件和修复往后顺延。jobs 是新目录，不依赖 tools.py、memory.py 的拆分；斜杠命令能触发 shell 命令，所以 S1（只接受 owner 的消息）随 jobs 核心一起先落地。
 
+**2026-12-12 调整**：部署后你在飞书里用了一天，提了三点：不想记斜杠命令，说一句话或点按钮就能管理任务；bot 发的内容要结构化；bot 执行的计划要集中存进一个飞书文档。所以插入 PR 4–6（计划见 `2026-12-12-pr4-6-lark-experience-plan.md`），原 PR 4–9 顺延为 PR 7–12；原 PR 10 里管理已有任务的部分并入 PR 5，剩下的新增、修改任务和 agent 任务成为 PR 13。斜杠命令保留为后备，不再出现在 bot 的任何提示里。
+
 | PR | 内容 | 是否改变行为 |
 |---|---|---|
 | 1 `chore` | M4 工程化（pyproject、uv、ruff、pytest、CI、Claude hooks、CONVENTIONS.md），M1 删除 legacy，S7 删除 Docker | 否 |
 | 2 `feat` | jobs 核心：spec、store、schedule、loop、runner、history、policy、notify，加斜杠命令、日报、S1 owner 校验；先只做命令任务 | 新功能 |
 | 3 `feat` | deploy/、启动通知、迁移文档、M5、M6，打 tag。**合并后就可以部署到那台 Mac 上使用** | 新功能 |
-| 4 `refactor` | M2、M3 拆分 tools.py 和 memory.py，只搬代码 | 否（现有测试全部通过） |
-| 5 `refactor` | 第 8 节：去掉运营角色，人设定义合并成一处 | 是（去掉运营） |
-| 6 `fix` | S2–S6 | 是 |
-| 7 `fix` | R1–R10 | 是 |
-| 8 `feat` | 9.1–9.3：精确读取、精确编辑、版本和撤销 | 新功能 |
-| 9 `feat` | 9.4–9.7：评论协作、模板和共享、表格、按角色加载工具 | 新功能 |
-| 10 `feat` | 自然语言管理任务（propose_job_change 和确认码）、agent 任务（含 allow_write） | 新功能 |
+| 4 `feat` | 结构化输出：回复改 markdown，提醒、日报、启动通知改飞书卡片 | 是 |
+| 5 `feat` | 用说话和卡片按钮删除、暂停、恢复、立即运行已有任务（propose_job_change，按钮或回复"确认"生效），list_jobs、get_job_runs，parse_confirmation，去掉所有斜杠命令提示 | 新功能 |
+| 6 `feat` | bot 提交的执行计划和结果追加进一个飞书文档 | 新功能 |
+| 7 `refactor` | M2、M3 拆分 tools.py 和 memory.py，只搬代码 | 否（现有测试全部通过） |
+| 8 `refactor` | 第 8 节：去掉运营角色，人设定义合并成一处 | 是（去掉运营） |
+| 9 `fix` | S2–S6（S2 复用 PR 5 的 parse_confirmation） | 是 |
+| 10 `fix` | R1–R10 | 是 |
+| 11 `feat` | 9.1–9.3：精确读取、精确编辑、版本和撤销 | 新功能 |
+| 12 `feat` | 9.4–9.7：评论协作、模板和共享、表格、按角色加载工具 | 新功能 |
+| 13 `feat` | 自然语言新增、修改任务（确认方式待评估）、agent 任务（含 allow_write） | 新功能 |
 
 每个 PR 都先写失败的测试，再写实现；提 PR 前跑完整的 ruff 和 pytest；PR 描述写清为什么改、改了什么、怎么验证的。提交作者沿用仓库历史里的 `ZiqingCheng <ziqcheng@outlook.com>`（只在本仓库设置）。
 

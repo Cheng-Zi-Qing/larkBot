@@ -77,6 +77,7 @@ class Alert:
     job_id: str | None
     text: str
     idempotency_key: str
+    card_json: str | None = None
 
 
 @dataclass(frozen=True)

@@ -8,6 +8,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from jobs.cards import config_invalid_card
 from jobs.model import (
     OUTPUT_TAIL_BYTES,
     Alert,
@@ -201,7 +202,9 @@ class JobsService:
         )
         previous = self._history.recent(job.id, limit=HISTORY_WINDOW)
         self._history.save(run)
-        self._send_all(decide_run_alerts(run, previous=previous, job=job))
+        self._send_all(
+            decide_run_alerts(run, previous=previous, job=job, timezone=self._timezone())
+        )
 
     def check_stalls(self, now: datetime) -> None:
         for job in self._source.current().jobs:
@@ -219,6 +222,7 @@ class JobsService:
                 last_success_at=max(last_success, enabled_since) if last_success else enabled_since,
                 stalled_since_alerted=job.id in self._stall_alerted,
                 now=now,
+                timezone=self._timezone(),
             )
             if alert and self._send(alert):
                 self._stall_alerted.add(job.id)
@@ -259,6 +263,7 @@ class JobsService:
             missed=missed,
             interrupted=_load_list(self._state.get(INTERRUPTED_KEY)),
             restarts=restarts,
+            timezone=self._timezone(),
         )
         if self._send(notice):
             self._state.set(LAST_STARTUP_NOTICE_KEY, now.isoformat())
@@ -266,12 +271,14 @@ class JobsService:
             self._state.set(INTERRUPTED_KEY, json.dumps([]))
 
     def report_invalid_config(self, error: Err) -> None:
+        card = config_invalid_card(message=error.message, kept_previous=_kept_previous(error))
         self._send(
             Alert(
                 kind=AlertKind.CONFIG_INVALID,
                 job_id=None,
                 text=f"{_invalid_config_prefix(error)}{error.message}",
                 idempotency_key=f"config_invalid:{self._clock.now().isoformat()}",
+                card_json=json.dumps(card, ensure_ascii=False),
             )
         )
 
@@ -391,7 +398,14 @@ class JobsService:
         self._history.save(run)
         if run.status is RunStatus.OK:
             self._forget_stall(job.id)
-        self._send_all(decide_run_alerts(run, previous=previous, job=_effective_job(job, trigger)))
+        self._send_all(
+            decide_run_alerts(
+                run,
+                previous=previous,
+                job=_effective_job(job, trigger),
+                timezone=self._timezone(),
+            )
+        )
 
     def _report_unrecorded(
         self, job: JobSpec, run: RunRecord, *, error: Exception, trigger: RunTrigger
@@ -404,7 +418,12 @@ class JobsService:
         )
         try:
             self._send_all(
-                decide_run_alerts(crashed, previous=[], job=_effective_job(job, trigger))
+                decide_run_alerts(
+                    crashed,
+                    previous=[],
+                    job=_effective_job(job, trigger),
+                    timezone=self._timezone(),
+                )
             )
         except Exception:
             logger.exception("jobs.report_failed job=%s run=%s", job.id, run.run_id)
@@ -500,6 +519,9 @@ class JobsService:
     def _save_stalls(self) -> None:
         self._state.set(STALL_ALERTED_KEY, json.dumps(sorted(self._stall_alerted)))
 
+    def _timezone(self) -> str:
+        return self._source.current().timezone
+
     def _find_job(self, job_id: str) -> Result[JobSpec]:
         for job in self._source.current().jobs:
             if job.id == job_id:
@@ -542,8 +564,12 @@ def _effective_job(job: JobSpec, trigger: RunTrigger) -> JobSpec:
     return job.model_copy(update={"notify": notify})
 
 
+def _kept_previous(error: Err) -> bool:
+    return not isinstance(error, InvalidJobsFile) or error.kept_previous
+
+
 def _invalid_config_prefix(error: Err) -> str:
-    if isinstance(error, InvalidJobsFile) and not error.kept_previous:
+    if not _kept_previous(error):
         return "jobs.yaml 校验失败，当前没有任何任务在运行："
     return "jobs.yaml 校验失败，继续使用上一份有效配置："
 

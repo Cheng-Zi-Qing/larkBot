@@ -2,18 +2,11 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
+from jobs.cards import NO_JOBS_TEXT, format_local
 from jobs.model import RunRecord
 from jobs.schedule import next_fire
 from jobs.spec import JobsFile, JobSpec
-
-TIME_FORMAT = "%m-%d %H:%M"
-NO_JOBS_TEXT = "没有配置任何任务"
-
-
-def format_local(moment: datetime, timezone: str) -> str:
-    return moment.astimezone(ZoneInfo(timezone)).strftime(TIME_FORMAT)
 
 
 def render_job_list(
