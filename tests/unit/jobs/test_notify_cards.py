@@ -87,3 +87,37 @@ def test_when_the_text_fallback_also_fails_the_send_fails() -> None:
 
     assert isinstance(result, Err)
     assert result.code == "jobs.notify_failed"
+
+
+def test_a_timed_out_card_is_not_resent_as_text() -> None:
+    cli = ScriptedLarkCli(0)
+
+    def timing_out(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        cli.calls.append(argv)
+        raise subprocess.TimeoutExpired("lark-cli", 15)
+
+    result = LarkCliNotifier(OWNER, run=timing_out).send(card_alert())
+
+    assert isinstance(result, Err)
+    assert len(cli.calls) == 1
+
+
+def test_alert_text_is_never_read_as_a_file_by_the_cli() -> None:
+    cli = ScriptedLarkCli(0)
+    alert = Alert(kind=AlertKind.FAILURE, job_id="job-a", text="@.env", idempotency_key="k")
+
+    LarkCliNotifier(OWNER, run=cli).send(alert)
+
+    assert not flag_value(cli.calls[0], "--text").startswith("@")
+
+
+def test_a_bad_byte_in_the_alert_is_a_notify_failure_not_an_exception() -> None:
+    def rejecting(argv: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+        raise ValueError("embedded null byte")
+
+    alert = Alert(kind=AlertKind.FAILURE, job_id="job-a", text="a\x00b", idempotency_key="k")
+
+    result = LarkCliNotifier(OWNER, run=rejecting).send(alert)
+
+    assert isinstance(result, Err)
+    assert result.code == "jobs.notify_failed"

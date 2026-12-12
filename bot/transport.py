@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import json
 import logging
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
+from enum import Enum
+
+from shared.lark_cli import literal_value
 
 type CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
 
@@ -22,28 +24,20 @@ _seen_messages: dict[str, float] = {}
 _seen_lock = threading.Lock()
 
 
+class Delivery(Enum):
+    SENT = "sent"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"
+
+
 def send_reply(
     chat_id: str, text: str, reply_to: str | None = None, *, run: CommandExecutor | None = None
 ) -> None:
     executor = run or subprocess.run
     target = _target(chat_id, reply_to)
-    if _deliver(executor, [*target, "--markdown", text], event="bot.reply_send_failed"):
-        return
-    _deliver(executor, [*target, "--text", text], event="bot.reply_send_failed")
-
-
-def send_card(
-    chat_id: str,
-    card: Mapping[str, object],
-    *,
-    fallback_text: str,
-    run: CommandExecutor | None = None,
-) -> None:
-    executor = run or subprocess.run
-    payload = ["--msg-type", "interactive", "--content", json.dumps(card, ensure_ascii=False)]
-    if _deliver(executor, [*_target(chat_id, None), *payload], event="bot.card_send_failed"):
-        return
-    send_reply(chat_id, fallback_text, run=executor)
+    value = literal_value(text)
+    if _deliver(executor, [*target, "--markdown", value]) is Delivery.REJECTED:
+        _deliver(executor, [*target, "--text", value])
 
 
 def dedup_check(message_id: str) -> bool:
@@ -66,20 +60,22 @@ def _target(chat_id: str, reply_to: str | None) -> list[str]:
     return [LARK_CLI, "im", "+messages-send", "--as", "bot", "--chat-id", chat_id]
 
 
-def _deliver(executor: CommandExecutor, argv: list[str], *, event: str) -> bool:
+def _deliver(executor: CommandExecutor, argv: list[str]) -> Delivery:
     try:
         completed = executor(
             argv, capture_output=True, text=True, timeout=SEND_TIMEOUT_SECONDS, check=False
         )
-    except (subprocess.TimeoutExpired, OSError) as error:
-        logger.warning("%s error=%s", event, f"{type(error).__name__}: {error}")
-        return False
+    except subprocess.TimeoutExpired as error:
+        logger.warning("bot.reply_send_failed error=%s", f"{type(error).__name__}: {error}")
+        return Delivery.UNKNOWN
+    except (OSError, ValueError) as error:
+        logger.warning("bot.reply_send_failed error=%s", f"{type(error).__name__}: {error}")
+        return Delivery.REJECTED
     if completed.returncode != 0:
         logger.warning(
-            "%s returncode=%s stderr=%s",
-            event,
+            "bot.reply_send_failed returncode=%s stderr=%s",
             completed.returncode,
             (completed.stderr or "")[:STDERR_EXCERPT_CHARS],
         )
-        return False
-    return True
+        return Delivery.REJECTED
+    return Delivery.SENT

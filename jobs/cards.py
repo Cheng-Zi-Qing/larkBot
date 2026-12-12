@@ -19,7 +19,7 @@ FENCE = "```"
 SPLIT_FENCE = "`\u200b`\u200b`"
 NO_JOBS_TEXT = "没有配置任何任务"
 MARKDOWN_ESCAPES = {
-    char: f"&#{ord(char)};" for char in ("&", "<", ">", "*", "_", "~", "`", "[", "]", "#")
+    char: f"&#{ord(char)};" for char in ("&", "<", ">", "*", "_", "~", "`", "[", "]", "#", "\\")
 }
 
 STATUS_LABELS: dict[RunStatus, str] = {
@@ -157,7 +157,7 @@ def config_invalid_card(*, message: str, kept_previous: bool) -> Card:
     return _card(
         title="jobs.yaml 校验失败",
         template="red",
-        elements=[_markdown(consequence), _markdown(_code_block(message))],
+        elements=[_markdown(consequence), _markdown(_code_block(message[:OUTPUT_CHARS_IN_CARD]))],
     )
 
 
@@ -186,7 +186,7 @@ def _run_facts(run: RunRecord, timezone: str) -> str:
     return (
         f"**状态** {status_label(run.status)} · **退出码** {run.exit_code} · "
         f"**耗时** {run.duration_seconds:.1f} 秒\n"
-        f"**开始** {format_local(run.started_at, timezone)} · **run_id** `{_escape(run.run_id)}`"
+        f"**开始** {format_local(run.started_at, timezone)} · **run_id** `{run.run_id}`"
     )
 
 

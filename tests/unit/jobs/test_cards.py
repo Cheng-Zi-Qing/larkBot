@@ -202,3 +202,15 @@ def test_card_output_is_capped(output: str) -> None:
     card = failure_card(job=build_job(), run=run, streak=1, timezone=SHANGHAI)
 
     assert len(json.dumps(card, ensure_ascii=False).encode()) < 25 * 1024
+
+
+def test_a_trailing_backslash_in_a_name_cannot_unbalance_the_bold_markers() -> None:
+    card = stall_card(job=build_job(name="dir\\"), last_success_at=T0, timezone=SHANGHAI)
+
+    assert "\\**" not in markdown_of(card)
+
+
+def test_a_huge_config_error_is_capped() -> None:
+    card = config_invalid_card(message="x" * 100_000, kept_previous=True)
+
+    assert len(json.dumps(card, ensure_ascii=False)) < 10_000

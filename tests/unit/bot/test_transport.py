@@ -1,16 +1,14 @@
 from __future__ import annotations
 
-import json
 import logging
 import subprocess
 from typing import Any
 
 import pytest
 
-from bot.transport import send_card, send_reply
+from bot.transport import send_reply
 
 CHAT = "oc_chat"
-CARD = {"schema": "2.0", "header": {"title": {"tag": "plain_text", "content": "任务"}}}
 
 
 class ScriptedLarkCli:
@@ -75,23 +73,31 @@ def test_a_send_that_raises_is_logged_and_not_raised(caplog: pytest.LogCaptureFi
     assert "bot.reply_send_failed" in caplog.text
 
 
-def test_a_card_is_sent_as_an_interactive_message() -> None:
-    cli = ScriptedLarkCli(0)
+def test_a_timed_out_reply_is_not_resent() -> None:
+    cli = ScriptedLarkCli(error=subprocess.TimeoutExpired("lark-cli", 15))
 
-    send_card(CHAT, CARD, fallback_text="任务", run=cli)
+    send_reply(CHAT, "hi", run=cli)
 
-    [argv] = cli.calls
-    assert flag_value(argv, "--chat-id") == CHAT
-    assert flag_value(argv, "--msg-type") == "interactive"
-    assert json.loads(flag_value(argv, "--content")) == CARD
+    assert len(cli.calls) == 1
 
 
-def test_a_rejected_card_falls_back_to_its_text(caplog: pytest.LogCaptureFixture) -> None:
-    cli = ScriptedLarkCli(1, 0)
+def test_a_reply_that_cannot_be_passed_to_the_cli_is_logged_not_raised(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    cli = ScriptedLarkCli(error=ValueError("embedded null byte"))
 
     with caplog.at_level(logging.WARNING):
-        send_card(CHAT, CARD, fallback_text="任务列表文本", run=cli)
+        send_reply(CHAT, "a\x00b", run=cli)
 
-    _, fallback = cli.calls
-    assert flag_value(fallback, "--markdown") == "任务列表文本"
-    assert "bot.card_send_failed" in caplog.text
+    assert "bot.reply_send_failed" in caplog.text
+
+
+@pytest.mark.parametrize("text", ["@.env", "-", "@/etc/passwd 你好"])
+def test_a_reply_is_never_read_as_a_file_or_stdin_by_the_cli(text: str) -> None:
+    cli = ScriptedLarkCli(0)
+
+    send_reply(CHAT, text, run=cli)
+
+    sent = flag_value(cli.calls[0], "--markdown")
+    assert not sent.startswith(("@", "-"))
+    assert sent.strip("\u200b") == text
