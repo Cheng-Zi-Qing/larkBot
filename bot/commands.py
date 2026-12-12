@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import config
 import hooks
+from bot import jobs_commands
 from bot.transport import send_reply
 
 
@@ -27,7 +28,19 @@ _ASSIS_MAP = {
 }
 
 
-def handle(content: str, chat_id: str, request_id: str) -> ForwardEvent | None:
+def handle(
+    content: str, chat_id: str, request_id: str, *, sender_id: str = ""
+) -> ForwardEvent | None:
+    jobs_reply = jobs_commands.reply_for(content)
+    if jobs_reply is not None:
+        send_reply(chat_id, jobs_reply)
+        return None
+    return _handle_builtin(content, chat_id, request_id, sender_id=sender_id)
+
+
+def _handle_builtin(
+    content: str, chat_id: str, request_id: str, *, sender_id: str
+) -> ForwardEvent | None:
     """
     处理斜杠命令。返回 ForwardEvent 时 router 需要转发消息。
     返回 None 表示命令已处理完毕。
@@ -41,7 +54,7 @@ def handle(content: str, chat_id: str, request_id: str) -> ForwardEvent | None:
             remainder = content.strip()[len(prefix) :].strip()
             if remainder:
                 send_reply(chat_id, f"已切换为: {name}")
-                return ForwardEvent(chat_id=chat_id, content=remainder)
+                return ForwardEvent(chat_id=chat_id, content=remainder, sender_id=sender_id)
             else:
                 send_reply(chat_id, f"已切换为: {name}")
                 return None

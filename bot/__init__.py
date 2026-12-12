@@ -16,20 +16,26 @@ import plan_tool  # noqa: F401
 def main():
     """Bot 入口：启动 event consumer + 主循环。"""
     import json
+    import os
 
     import config
     import hooks
     import logger
     from bot.consumer import shutdown_consumer, start_event_consumer
+    from bot.jobs_runtime import install_sigterm_handler, start_jobs_runtime
     from bot.router import _executor, shutdown
     from bot.router import handle_message as _handle
 
     config.validate()
     hooks.load_custom_hooks()
-    proc = start_event_consumer()
-    print("[BOT] Listening for messages...", file=sys.stderr)
+    install_sigterm_handler()
+    jobs_runtime = None
+    proc = None
 
     try:
+        jobs_runtime = start_jobs_runtime(os.environ)
+        proc = start_event_consumer()
+        print("[BOT] Listening for messages...", file=sys.stderr)
         for line in proc.stdout:
             line = line.strip()
             if not line:
@@ -42,8 +48,11 @@ def main():
     except KeyboardInterrupt:
         print("\n[BOT] Shutting down...", file=sys.stderr)
     finally:
+        if jobs_runtime is not None:
+            jobs_runtime.shutdown()
         shutdown()
-        shutdown_consumer(proc)
+        if proc is not None:
+            shutdown_consumer(proc)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,30 @@
+# shell: 用 /bin/zsh -c 执行，会加载 ~/.zshenv；command: 不经过 shell。
+# 留下后台子进程并占着标准输出的命令，会一直算运行中，直到子进程退出或超时。
+timezone: Asia/Shanghai
+digest_at: "09:00"
+jobs:
+  - id: hourly-sync
+    name: Hourly data sync
+    type: command
+    schedule: "0 * * * *"
+    command: ["node", "~/path/to/project/sync.mjs", "refresh", "--limit", "300"]
+    cwd: ~/path/to/project
+    env_file: ~/path/to/project/.env
+    timeout: 50m
+    expect_success_within: 3h
+    notify: {on_failure: true, on_recovery: true, on_success: true, repeat_every: 6}
+    enabled: true
+
+  - id: nightly-backup
+    name: Nightly backup
+    type: command
+    schedule: "30 2 * * *"
+    shell: "tar czf ~/backups/notes-$(date +%F).tgz ~/notes"
+    timeout: 20m
+    enabled: false
+
+  - id: heartbeat
+    name: Every 15 minutes check
+    type: command
+    schedule: {every: 15m}
+    command: ["echo", "alive"]

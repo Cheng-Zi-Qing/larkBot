@@ -18,7 +18,7 @@
 | 测试 | pytest + pytest-cov |
 | 性质测试 | Hypothesis |
 | 变异测试 | mutmut |
-| 架构规则 | import-linter（`jobs/` 落地时加分层契约） |
+| 架构规则 | import-linter（契约在 `pyproject.toml`，`make lint` 里跑） |
 | 对外 API | 无 |
 
 ## 命令
@@ -26,13 +26,14 @@
 | 命令 | 作用 |
 |---|---|
 | `make fmt` | 格式化并整理导入 |
-| `make lint` | lint |
+| `make lint` | ruff 和 import-linter 分层契约 |
 | `make lint-hints` | 函数语句数、参数总数提示，不让检查失败 |
 | `make typecheck` | 类型检查 |
 | `make test` | 测试和覆盖率 |
 | `make check` | 格式、lint、类型、测试；Stop hook 跑这个 |
 | `make check-fast FILE=<path>` | 刚编辑的文件的格式、lint、类型；编辑后由 hook 调用 |
-| `make verify` | CI 跑这个；`jobs/` 落地后加变异测试 |
+| `make mutate` | 变异测试（`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py`），每个模块分数低于 80% 就失败 |
+| `make verify` | CI 跑这个：`make check` 加 `make mutate` |
 | `make test-dry` / `make test-agent` / `make test-llm` | 手动冒烟脚本（`scripts/`），要真实的 `.env`，不进 CI |
 
 ## 架构
@@ -46,8 +47,12 @@ tools.py        飞书工具注册表（第 2 个 PR 拆成 tools/ 包）
 memory.py       SQLite 记忆（第 2 个 PR 拆成 memory/ 包）
 personas/  persona_tools/  workflows/   角色、角色专用工具、工作流模板
 llm.py  config.py  hooks.py  logger.py  web_tools.py  embedding.py  plan_tool.py
-scripts/        运维和手动冒烟脚本
+jobs/           定时任务：领域、业务、端口、基础设施、组装（见下）
+shared/         Result、InvariantError
+scripts/        运维和手动冒烟脚本，加变异分数闸门 mutation_gate.py
 tests/unit/     单元测试，目录镜像源码
+tests/integration/  真实 SQLite、子进程、YAML 文件的测试
+tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任务来源）
 ```
 
 新代码（从 `jobs/` 开始）按分层写：
@@ -55,7 +60,18 @@ tests/unit/     单元测试，目录镜像源码
 - 领域：纯函数和值对象（`jobs/spec.py`、`jobs/schedule.py`、`jobs/policy.py`），不导入 lark-cli、SQLite、LLM SDK
 - 业务：`jobs/service.py`，依赖仓储和网关接口
 - 基础设施：SQLite 仓储、lark-cli 网关，实现业务层的接口；测试用内存 fake
-- 配置在启动时由 `config.validate()` 校验
+- `jobs/` 的分层由 import-linter 守住，只能向内依赖：
+
+```text
+组装      jobs.wiring（被 bot.jobs_runtime 调用）
+基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.process_groups
+业务      jobs.service
+端口      jobs.ports（Protocol）
+领域      jobs.policy  jobs.views  jobs.spec  jobs.schedule  jobs.model
+```
+
+  `jobs` 和 `shared` 不能导入 `bot`、`tools`、`memory`、`llm`、`agent`、`config` 等；领域层不碰 sqlite3、subprocess、asyncio、dotenv。`jobs.spec` 是外部输入的边界，用 ruamel.yaml 解析 YAML，这是计划里"领域只导入 pydantic 和 apscheduler"的一处偏离。APScheduler 3 没有类型标注，`jobs.schedule` 用 `importlib` 加载 `CronTrigger`，不加 mypy 覆盖
+- 配置在启动时由 `config.validate()` 校验；`OWNER_OPEN_ID` 必填，jobs 的路径和线程数由 `jobs.settings.load_settings` 解析
 - 预期内的失败返回 `Result`，错误码格式 `模块.原因`；违反不变量抛 `InvariantError`。两者在 `shared/` 里，随第一个用到它们的 PR 落地
 - 时间、ID、随机数通过注入获得
 
@@ -65,7 +81,33 @@ tests/unit/     单元测试，目录镜像源码
 
 | 事件 | 什么时候打 |
 |---|---|
-| | |
+| `bot.sender_rejected` | 收到的消息不是 `OWNER_OPEN_ID` 发的，已丢弃（写进 `errors` 日志） |
+| `jobs.run_crashed` | 一次运行抛了意外异常，已记成 crashed 并照常提醒 |
+| `jobs.tick_failed` | 调度循环一次 tick 抛了意外错误，记录后继续下一次 |
+| `jobs.task_failed` | 提交到线程池的任务抛了意外异常（`run_job` 已吞下并返回 `jobs.run_failed`） |
+| `jobs.record_failed` | 写运行记录或发提醒时抛异常；随后尽力补发一条 crashed 提醒 |
+| `jobs.report_failed` | 补发的 crashed 提醒也失败了；只记日志 |
+| `jobs.alert_send_failed` | 提醒发送失败（带 kind 和错误码），不影响运行记录 |
+
+## 错误码
+
+预期内的失败返回 `Err(code, message)`，错误码格式 `模块.原因`，全项目唯一，登记在这里。
+
+| 错误码 | 含义 | 在哪返回 |
+|---|---|---|
+| `jobs.invalid_yaml` | jobs.yaml 语法错误，消息带行号 | `jobs.spec.parse_jobs_file` |
+| `jobs.invalid_spec` | jobs.yaml 校验失败，消息带字段路径，例如 `jobs[1].timeout`；`type: agent` 也走这里 | `jobs.spec.parse_jobs_file` |
+| `jobs.invalid_duration` | 时长格式不是 `30s` `15m` `3h` `1d` | `jobs.schedule.parse_duration` |
+| `jobs.invalid_schedule` | cron 或 `every` 写法无效 | `jobs.schedule.parse_schedule` |
+| `jobs.unknown_job` | 没有这个任务 id | `jobs.service`、`jobs.store.set_enabled` |
+| `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
+| `jobs.no_such_run` | 任务没有第 n 次运行记录 | `jobs.service.logs_text` |
+| `jobs.run_failed` | 运行过程中抛了意外异常（已记日志 `jobs.task_failed`） | `jobs.service.run_job` |
+| `jobs.closing` | larkBot 正在退出，不再接新任务 | `jobs.service.run_job`、`run_now` |
+| `jobs.already_running` | `/run` 时任务还在运行 | `jobs.service.run_now` |
+| `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
+| `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |
+| `jobs.invalid_setting` | `JOBS_MAX_WORKERS` 不是正整数 | `jobs.settings.load_settings` |
 
 ## 代码
 
@@ -80,10 +122,10 @@ tests/unit/     单元测试，目录镜像源码
 | 项 | 约定 |
 |---|---|
 | 单元测试 | `tests/unit/`，镜像源码目录 |
-| 集成测试 | `tests/integration/`（需要时再建） |
+| 集成测试 | `tests/integration/`，真实 SQLite、子进程（echo、sleep、env）、YAML 文件，用 `tmp_path`；不发真实飞书消息 |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
-| 变异分数 | `jobs/` 的领域层和业务层按 coding-standards 的 testing.md 阈值执行 |
-| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值，每个 PR 合入后按实际值上调；新包按 coding-standards 的 testing.md 阈值执行 |
+| 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
+| 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 2 后是 47），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
 | 性质测试 | 每个领域计算函数、每个状态机至少一条 |
 | 替身 | 只替换系统边界（lark-cli、LLM、时钟），优先 fake |
 | 测试保护 | 已有断言不改；需求变更须用户同意，提交带 `Spec-Change: <改了什么，谁同意的>` |
@@ -104,7 +146,14 @@ tests/unit/     单元测试，目录镜像源码
 
 | 不变量 | 在哪守住 | 由哪条性质测试验证 |
 |---|---|---|
-| | | |
+| `RunRecord` 的时间带时区，`finished_at ≥ started_at`，`output_tail ≤ 64KB` | `jobs.model.RunRecord.__post_init__`，违反抛 `InvariantError` | `test_a_run_record_exists_only_when_its_invariants_hold` |
+| 成功的运行不会产生 `failure` 或 `repeat_failure` 提醒 | `jobs.policy.decide_run_alerts` | `test_a_successful_run_never_raises_a_failure_alert` |
+| N 次连续失败产生的提醒数等于 `1 + (N-1)//repeat_every` | `jobs.policy.decide_run_alerts` | `test_failure_alert_count_follows_the_repeat_schedule` |
+| `interrupted`、`skipped_overlap`、`missed` 的运行不计入连续失败，也不算成功：在历史任意位置插入它们不改变 `decide_run_alerts` 的结果 | `jobs.policy`（只统计 ok 和失败状态） | `test_interrupted_runs_never_change_the_alerts_for_a_run` |
+| 同一历史里所有提醒的幂等键两两不同 | `jobs.policy`（键 `job:<run_id>:<kind>`） | `test_idempotency_keys_are_unique_across_a_history` |
+| `next_fire` 的结果严格晚于 `after`、带时区，连续调用单调递增 | `jobs.schedule.next_fire` | `test_cron_next_fire_is_strictly_later_and_timezone_aware`、`test_cron_fire_times_keep_advancing`、`test_interval_next_fire_is_strictly_later` |
+| 同一任务不重叠运行，含排队中的（重叠记 `skipped_overlap`） | `jobs.service.try_claim`（提交时占位，运行结束释放） + `jobs.loop` | `test_a_fire_that_is_still_queued_blocks_the_next_fire_of_the_same_job`（示例测试） |
+| 重启后不重复触发，也不留孤儿进程 | 运行开始时写 `running` 行（含进程组），启动时 `recover_interrupted` 杀掉并标 crashed，计划时间仍算已处理 | `test_an_interrupted_run_still_counts_as_the_handled_fire_after_a_restart`、`test_start_kills_orphans_left_by_a_previous_process_and_reports_them`（示例测试） |
 
 ## 已知失败模式
 
@@ -112,10 +161,22 @@ tests/unit/     单元测试，目录镜像源码
 |---|---|---|
 | 2026-12-11 | ruff 的 import 排序改变了副作用导入的顺序，发给 LLM 的工具列表和工作流匹配顺序跟着变了 | `tests/unit/test_registration_order.py`（对照 golden 文件）；相关 import 用 `# isort: off/on` 固定 |
 
+## 任务运行的约定
+
+- 任务命令如果留下后台子进程并让它们继续占着标准输出，这次运行会一直算"运行中"，直到子进程退出，并最终触发超时。想后台运行的命令要把输出重定向走
+- `shell:` 用 `/bin/zsh -c` 执行，会加载 `~/.zshenv`。这是有意保留的，和原来的 launchd 任务行为一致；`command:` 不经过 shell，不加载
+- 状态（上次摘要日、已发停摆提醒、启动通知时间、重启次数、心跳）存在 `jobs.db` 的 `job_state` 表。启动通知 30 分钟内最多一条，期间的重启计数后并入下一条；"上次退出"取自心跳（每分钟写一次）
+- 退出：先置「正在退出」标记（之后 `try_claim`、`run_job`、`run_now` 都拒绝，回复 `jobs.closing`），再取消排队中的任务、终止在跑的进程组，最后等待线程。排队中还没开始的任务不留任何记录；刚好在标记置位时启动的进程会被停掉并记为 `interrupted`。`main()` 里只要任务运行时已创建，退出路径一定会关掉它（包括消费进程启动失败）
+- 停摆基线 `enabled_since` 按任务存在 `job_state`（首次见到或暂停后恢复时设置，暂停时清除），重启不会重置它
+- 恢复时只有开机标识和进程组组长的启动时间（`ps -o lstart=`）都与记录一致才发信号；缺失或不一致一律不发信号
+- 停摆计时从循环第一次看到任务处于启用状态开始算：重启或 `/resume` 都会重新计时，所以只会推迟停摆提醒，不会凭空产生
+- `running` 行记录进程组 id 和开机标识（`sysctl -n kern.boottime`，启动时读一次）。启动恢复时（被中断的运行记为 `interrupted`）只有开机标识与当前相同才向进程组发信号；机器重启过（标识不同）、旧行没有标识、或读不到当前标识时，只把这行标成 interrupted，绝不发信号，避免误杀复用了进程组 id 的无关进程
+
 ## 例外记录
 
 | 日期 | 规则 | 例外内容 | 理由 | 同意人 |
 |---|---|---|---|---|
 | 2026-12-11 | RUF001/002/003 | `allowed-confusables` 放行中文全角标点（，：（）？；！）和 × | 中文提示词和回复里这些是正确的标点，不是混淆字符 | 项目所有者（PR 1） |
 | 2026-12-11 | 覆盖率阈值 | 全项目暂用当前覆盖率（29%）作下限，只升不降 | 接手的老代码覆盖率低，一次补到默认阈值不现实；新包不受此例外 | 项目所有者（PR 1） |
+| 2026-12-11 | S603（ruff） | 新代码不使用 `subprocess` 启动任务命令，改用 `asyncio.create_subprocess_exec`，因为 ruff 会对每个 `subprocess` 调用报 S603，而新文件不得加 `noqa` | 命令来自主人写的 jobs.yaml，不是外部输入；`jobs.notify` 通过注入的 `run` 调用 lark-cli，同样不触发 | 待项目所有者在 PR 2 审查时确认 |
 | 2026-12-11 | 全部 lint 和类型规则 | 老代码按文件冻结，见"老代码的冻结清单" | coding-standards 的 lint.md"接手没有门禁的老项目"流程 | 项目所有者（PR 1） |
