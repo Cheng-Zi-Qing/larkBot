@@ -240,13 +240,13 @@ class TestTransport(unittest.TestCase):
         self.assertFalse(dedup_check("msg_b"))
         self.assertFalse(dedup_check("msg_c"))
 
-    def test_dedup_overflow_clears(self):
+    def test_dedup_overflow_forgets_the_oldest(self):
         from bot import transport
 
-        # Fill beyond 500 limit
-        for i in range(501):
+        # Fill beyond the capacity: the oldest ID is forgotten, recent ones are kept
+        for i in range(transport.DEDUP_CAPACITY + 1):
             transport.dedup_check(f"overflow_{i}")
-        # After clear, previously seen ID should pass
+        self.assertTrue(transport.dedup_check(f"overflow_{transport.DEDUP_CAPACITY}"))
         self.assertFalse(transport.dedup_check("overflow_0"))
 
     @patch("subprocess.run")
@@ -620,12 +620,17 @@ class TestProcessMessage(unittest.TestCase):
 
     @patch("bot.router.send_reply")
     def test_rate_limit_error(self, mock_reply):
+        import anthropic
+        import httpx2
+
         from bot.router import _process_message
 
-        class RateLimitError(Exception):
-            pass
-
-        with patch("agent.run", side_effect=RateLimitError("too many requests")):
+        limited = anthropic.RateLimitError(
+            "too many requests",
+            response=httpx2.Response(429, request=httpx2.Request("POST", "https://api.test")),
+            body=None,
+        )
+        with patch("agent.run", side_effect=limited):
             _process_message("req_1", "c1", "user_1", content="你好", message_id="m1")
         reply_text = mock_reply.call_args[0][1]
         self.assertIn("请求太频繁", reply_text)

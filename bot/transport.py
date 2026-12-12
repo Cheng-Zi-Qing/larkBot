@@ -12,6 +12,7 @@ from enum import Enum
 from typing import Any
 
 from shared.lark_cli import literal_value
+from shared.result import Err, Ok, Result
 
 type CommandExecutor = Callable[..., subprocess.CompletedProcess[str]]
 type Card = dict[str, Any]
@@ -19,16 +20,22 @@ type Card = dict[str, Any]
 LARK_CLI = "lark-cli"
 SEND_TIMEOUT_SECONDS = 15
 STDERR_EXCERPT_CHARS = 200
-DEDUP_CAPACITY = 500
+DEDUP_CAPACITY = 5000
+DEDUP_TTL_SECONDS = 6 * 60 * 60
 CARD_UPDATE_PATH = "/open-apis/interactive/v1/card/update"
 REPLY_FAILED = "bot.reply_send_failed"
 CARD_FAILED = "bot.card_send_failed"
 UPDATE_FAILED = "bot.card_update_failed"
+SEND_FAILED_CODE = "transport.send_failed"
 
 logger = logging.getLogger(__name__)
 
 _seen_messages: dict[str, float] = {}
 _seen_lock = threading.Lock()
+
+
+class _Clock:
+    now: Callable[[], float] = time.monotonic
 
 
 class Delivery(Enum):
@@ -39,12 +46,16 @@ class Delivery(Enum):
 
 def send_reply(
     chat_id: str, text: str, reply_to: str | None = None, *, run: CommandExecutor | None = None
-) -> None:
+) -> Result[None]:
     executor = run or subprocess.run
     target = _target(chat_id, reply_to)
     value = literal_value(text)
-    if _deliver(executor, [*target, "--markdown", value]) is Delivery.REJECTED:
-        _deliver(executor, [*target, "--text", value])
+    delivery = _deliver(executor, [*target, "--markdown", value])
+    if delivery is Delivery.REJECTED:
+        delivery = _deliver(executor, [*target, "--text", value])
+    if delivery is Delivery.SENT:
+        return Ok(None)
+    return Err(SEND_FAILED_CODE, f"reply to {chat_id} {delivery.value}")
 
 
 def send_card(chat_id: str, card: Card, *, run: CommandExecutor | None = None) -> bool:
@@ -85,18 +96,28 @@ def dedup_check(message_id: str) -> bool:
     """Return True if this message_id was already seen (duplicate)."""
     if not message_id:
         return False
-    now = time.time()
+    now = _Clock.now()
     with _seen_lock:
-        if len(_seen_messages) > DEDUP_CAPACITY:
-            _seen_messages.clear()
+        _forget_expired(now)
         if message_id in _seen_messages:
             return True
         _seen_messages[message_id] = now
+        while len(_seen_messages) > DEDUP_CAPACITY:
+            del _seen_messages[next(iter(_seen_messages))]
     return False
+
+
+def _forget_expired(now: float) -> None:
+    while _seen_messages:
+        oldest = next(iter(_seen_messages))
+        if now - _seen_messages[oldest] < DEDUP_TTL_SECONDS:
+            return
+        del _seen_messages[oldest]
 
 
 def seen(message_id: str) -> bool:
     with _seen_lock:
+        _forget_expired(_Clock.now())
         return bool(message_id) and message_id in _seen_messages
 
 

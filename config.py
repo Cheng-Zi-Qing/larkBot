@@ -24,6 +24,10 @@ _DEFAULT_MODELS = {
     "openai": "gpt-4o",
 }
 LLM_MODEL = os.getenv("LLM_MODEL", "") or _DEFAULT_MODELS.get(LLM_PROVIDER, "")
+_OFFICIAL_CLAUDE = LLM_MODEL.startswith("claude") and not ANTHROPIC_BASE_URL
+_DEFAULT_FAST_MODEL = "claude-haiku-5-5" if _OFFICIAL_CLAUDE else LLM_MODEL
+LLM_FAST_MODEL = os.getenv("LLM_FAST_MODEL", "") or _DEFAULT_FAST_MODEL
+LLM_PROMPT_CACHE = os.getenv("LLM_PROMPT_CACHE", "1") != "0"
 
 PLANNING_PROMPT = (
     "你是一个任务规划器。根据用户消息判断是否需要调用工具。\n"

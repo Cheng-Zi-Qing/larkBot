@@ -2,29 +2,64 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-import httpx
+import anthropic
+import openai
 
 import config
+from shared.errors import InvariantError
 
 _MAX_RETRIES = 3
 _BASE_DELAY = 2
+CACHE_CONTROL = {"type": "ephemeral"}
+CACHEABLE_MODEL_PREFIX = "claude"
+
+RATE_LIMIT_ERRORS = (anthropic.RateLimitError, openai.RateLimitError)
+TIMEOUT_ERRORS = (anthropic.APITimeoutError, openai.APITimeoutError)
+BAD_REQUEST_ERRORS = (anthropic.BadRequestError, openai.BadRequestError)
 
 
-def _retry_on_rate_limit(func):
-    def wrapper(*args, **kwargs):
+def is_rate_limited(error: BaseException) -> bool:
+    return isinstance(error, RATE_LIMIT_ERRORS)
+
+
+def is_timeout(error: BaseException) -> bool:
+    return isinstance(error, TIMEOUT_ERRORS)
+
+
+def is_bad_request(error: BaseException) -> bool:
+    return isinstance(error, BAD_REQUEST_ERRORS)
+
+
+def cached_request_parts(
+    system: str, tools: list[dict], *, model: str
+) -> tuple[str | list[dict], list[dict]]:
+    if not config.LLM_PROMPT_CACHE or not model.startswith(CACHEABLE_MODEL_PREFIX):
+        return system, tools
+    cached_system: str | list[dict] = (
+        [{"type": "text", "text": system, "cache_control": CACHE_CONTROL}] if system else system
+    )
+    if not tools:
+        return cached_system, tools
+    return cached_system, [*tools[:-1], {**tools[-1], "cache_control": CACHE_CONTROL}]
+
+
+def _retry_on_rate_limit[**P, R](func: Callable[P, R]) -> Callable[P, R]:
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
         for attempt in range(_MAX_RETRIES):
             try:
                 return func(*args, **kwargs)
             except Exception as e:
-                if "rate" not in type(e).__name__.lower() and "429" not in str(e):
+                if not is_rate_limited(e):
                     raise
                 if attempt == _MAX_RETRIES - 1:
                     raise
                 delay = _BASE_DELAY * (2**attempt)
                 time.sleep(delay)
+        raise InvariantError("llm.retry_exhausted")
 
     return wrapper
 
@@ -126,16 +161,17 @@ def _openai_messages(messages: list[dict], system: str) -> list[dict]:
     return out
 
 
-_LLM_TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
+_ANTHROPIC_TIMEOUT = anthropic.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
+_OPENAI_TIMEOUT = openai.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
 
 
 class AnthropicClient:
-    def __init__(self):
+    def __init__(self) -> None:
         import anthropic
 
         kwargs: dict[str, Any] = {
             "api_key": config.ANTHROPIC_API_KEY,
-            "timeout": _LLM_TIMEOUT,
+            "timeout": _ANTHROPIC_TIMEOUT,
         }
         if config.ANTHROPIC_BASE_URL:
             kwargs["base_url"] = config.ANTHROPIC_BASE_URL
@@ -150,11 +186,14 @@ class AnthropicClient:
         model: str,
         max_tokens: int = 4096,
     ) -> LLMResponse:
+        cached_system, cached_tools = cached_request_parts(
+            system, _anthropic_tools(tools), model=model
+        )
         response = self._client.messages.create(
             model=model,
             max_tokens=max_tokens,
-            system=system,
-            tools=_anthropic_tools(tools),
+            system=cached_system,
+            tools=cached_tools,
             messages=messages,
         )
 
@@ -183,12 +222,12 @@ class AnthropicClient:
 
 
 class OpenAIClient:
-    def __init__(self):
+    def __init__(self) -> None:
         from openai import OpenAI
 
         kwargs: dict[str, Any] = {
             "api_key": config.OPENAI_API_KEY,
-            "timeout": _LLM_TIMEOUT,
+            "timeout": _OPENAI_TIMEOUT,
         }
         if config.OPENAI_BASE_URL:
             kwargs["base_url"] = config.OPENAI_BASE_URL
