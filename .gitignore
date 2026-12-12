@@ -13,3 +13,8 @@ data/*
 .venv/
 mutants/
 .claude/settings.local.json
+
+tools_custom/*
+!tools_custom/README.md
+!tools_custom/example.py.txt
+personas_custom/

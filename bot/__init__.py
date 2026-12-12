@@ -23,11 +23,14 @@ def main():
     import logger
     from bot.consumer import shutdown_consumer, start_event_consumer
     from bot.jobs_runtime import install_sigterm_handler, start_jobs_runtime
+    from bot.lifecycle import run_all
     from bot.router import _executor, shutdown
     from bot.router import handle_message as _handle
+    from extensions import load_custom_tools
 
     config.validate()
     hooks.load_custom_hooks()
+    load_custom_tools(config.TOOLS_CUSTOM_DIR)
     install_sigterm_handler()
     jobs_runtime = None
     proc = None
@@ -48,11 +51,13 @@ def main():
     except KeyboardInterrupt:
         print("\n[BOT] Shutting down...", file=sys.stderr)
     finally:
-        if jobs_runtime is not None:
-            jobs_runtime.shutdown()
-        shutdown()
-        if proc is not None:
-            shutdown_consumer(proc)
+        run_all(
+            [
+                *([jobs_runtime.shutdown] if jobs_runtime is not None else []),
+                shutdown,
+                *([lambda: shutdown_consumer(proc)] if proc is not None else []),
+            ]
+        )
 
 
 if __name__ == "__main__":

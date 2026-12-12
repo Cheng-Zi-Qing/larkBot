@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from jobs.model import RunStatus, RunTrigger
-from jobs.ports import Clock, JobsSource, RunHistory
+from jobs.ports import Clock, HealthPinger, JobsSource, RunHistory
 from jobs.schedule import Schedule, next_fire
 from jobs.service import JobsService
 from jobs.spec import JobSpec
@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 
 TICK_SECONDS = 15.0
 MISFIRE_GRACE = timedelta(minutes=10)
+HEALTHCHECK_INTERVAL = timedelta(minutes=5)
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class SchedulerLoop:
         clock: Clock,
         submit: Callable[[Callable[[], object]], object],
         tick_seconds: float = TICK_SECONDS,
+        pinger: HealthPinger | None = None,
     ) -> None:
         self._source = source
         self._history = history
@@ -44,6 +46,8 @@ class SchedulerLoop:
         self._tick_seconds = tick_seconds
         self._cursors: dict[str, _Cursor] = {}
         self._first_tick_done = False
+        self._pinger = pinger
+        self._last_ping: datetime | None = None
 
     def tick(self, now: datetime) -> None:
         jobs_file = self._source.current()
@@ -55,6 +59,15 @@ class SchedulerLoop:
         self._service.beat(now)
         self._service.check_stalls(now)
         self._service.maybe_send_digest(now)
+        self._ping_if_due(now)
+
+    def _ping_if_due(self, now: datetime) -> None:
+        if self._pinger is None:
+            return
+        if self._last_ping is not None and now - self._last_ping < HEALTHCHECK_INTERVAL:
+            return
+        self._last_ping = now
+        self._pinger.ping()
 
     def run_forever(self, stop: threading.Event) -> None:
         while not stop.is_set():

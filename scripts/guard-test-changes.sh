@@ -14,7 +14,7 @@ snapshots="$(git diff --name-only --diff-filter=MD "$base"...HEAD -- "${SNAPSHOT
 
 [[ -z "$removed" && -z "$snapshots" ]] && exit 0
 
-if git log --format=%B "$base"..HEAD | grep -qE '^Spec-Change: .+'; then
+if git log --format=%B "$base"..HEAD | grep -E '^Spec-Change: .+' >/dev/null; then
   exit 0
 fi
 

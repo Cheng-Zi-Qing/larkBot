@@ -1,0 +1,31 @@
+import json
+import subprocess
+
+import tools
+
+STATUS_COMMAND = ["/usr/local/bin/my-status-script"]
+STATUS_TIMEOUT_SECONDS = 30
+
+
+def run_status(tool_input: dict) -> str:
+    completed = subprocess.run(
+        STATUS_COMMAND, capture_output=True, text=True, timeout=STATUS_TIMEOUT_SECONDS, check=False
+    )
+    return json.dumps({"exit_code": completed.returncode, "output": completed.stdout[-2000:]})
+
+
+tools.register(
+    tools.ToolDef(
+        name="my_status",
+        description="查询本机状态脚本的输出",
+        identity="",
+        claude_schema={
+            "name": "my_status",
+            "description": "查询本机状态脚本的输出",
+            "input_schema": {"type": "object", "properties": {}},
+        },
+        category="read",
+        label="查询状态",
+        python_func=run_status,
+    )
+)

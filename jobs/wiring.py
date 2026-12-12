@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from jobs.healthcheck import UrlHealthPinger
 from jobs.history import SqliteRunHistory
 from jobs.loop import SchedulerLoop
 from jobs.ports import Clock, Notifier
@@ -103,7 +104,12 @@ def start(
         submit=executor.submit,
     )
     loop = SchedulerLoop(
-        source=source, history=history, service=service, clock=clock, submit=executor.submit
+        source=source,
+        history=history,
+        service=service,
+        clock=clock,
+        submit=executor.submit,
+        pinger=UrlHealthPinger(settings.healthcheck_url) if settings.healthcheck_url else None,
     )
     relay.attach(service)
     try:
