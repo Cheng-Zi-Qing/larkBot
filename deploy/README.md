@@ -17,8 +17,8 @@ deploy/install.sh
 1. 检查工具；已跟踪文件有改动时拒绝继续（退出码 2，会列出文件）；检查 `.env`（缺项退出码 3）
 2. 渲染 plist 并用 `plutil -lint` 检查。plist 的 PATH 是固定的基础路径加上安装时 `lark-cli`、`node`、`uv` 所在的目录，并确认 launchd 用这个 PATH 能找到 `lark-cli`
 3. `uv sync --frozen`，然后用仓库的 `.env` 在干净环境里（`env -i`，只带 HOME 和 launchd 的 PATH，所以只在你 shell 里 export 的密钥不算数）跑启动自检（`config.validate()`），不通过就退出（退出码 3），此时还没有停任何进程、没有安装任何东西
-4. 停掉 `scripts/ctl.sh` 启动的旧 bot：只在 `run/bot.pid` 指向的进程命令行正好是 `<仓库>/.venv/bin/python -m bot` 时才动它，向它发 SIGTERM，等它退出，再停它名下的 `lark-cli` 子进程；pid 文件指向别的进程时不会动；指向的是另一份 larkBot（命令行形如 `*/.venv/bin/python -m bot` 但工作目录不是这个仓库）时退出码 4，打印 PID 和命令，由你确认后 `kill`。大小写或软链接不同的路径靠工作目录判断是不是同一个仓库
-5. 安装 plist，`launchctl bootout`，等旧任务真正退出（最多 65 秒），再确认这个仓库里没有任何还活着的 `python -m bot`（有就退出码 4），然后 `bootstrap`，打印状态和日志末尾
+4. 停掉 `scripts/ctl.sh` 启动的旧 bot：只在 `run/bot.pid` 指向的进程命令行形如 `…python… -m bot`（macOS 框架版 Python 在 `ps` 里显示的是 `Python.app` 里的路径，不是 `.venv/bin/python`）且它的工作目录就是这个仓库时才动它，向它发 SIGTERM，等它退出，再停它名下的 `lark-cli` 子进程；pid 文件指向别的进程时不会动；指向的是另一份 larkBot（命令行形如 `…python… -m bot` 但工作目录不是这个仓库）时退出码 4，打印 PID 和命令，由你确认后 `kill`。大小写或软链接不同的路径靠工作目录判断是不是同一个仓库
+5. 安装 plist，`launchctl bootout`，等旧任务真正退出（最多 65 秒），再确认这个仓库里没有任何工作目录是这个仓库、还活着的 `python -m bot`（有就退出码 4），然后 `bootstrap`，打印状态和日志末尾
 
 可以重复执行。
 

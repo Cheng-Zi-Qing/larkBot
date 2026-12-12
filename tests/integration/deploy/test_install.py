@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 
@@ -343,9 +344,7 @@ def test_a_bot_started_through_a_symlinked_path_is_still_recognised_and_stopped(
     (world.repo / "run").mkdir()
     (world.repo / "run" / "bot.pid").write_text(str(pid), encoding="utf-8")
     try:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and "bot" not in command_of(pid):
-            time.sleep(0.05)
+        await_bot_command(pid)
 
         outcome = world.run("install.sh")
 
@@ -353,6 +352,15 @@ def test_a_bot_started_through_a_symlinked_path_is_still_recognised_and_stopped(
         assert wait_until_dead(pid)
     finally:
         kill_if_alive(pid)
+
+
+def await_bot_command(pid: int) -> None:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if command_of(pid).endswith(" -m bot"):
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"process {pid} never became a python -m bot: {command_of(pid)!r}")
 
 
 def command_of(pid: int) -> str:
@@ -374,9 +382,7 @@ def test_a_bot_from_another_checkout_stops_the_install_with_exit_4(
     (world.repo / "run").mkdir()
     (world.repo / "run" / "bot.pid").write_text(str(pid), encoding="utf-8")
     try:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and "bot" not in command_of(pid):
-            time.sleep(0.05)
+        await_bot_command(pid)
 
         outcome = world.run("install.sh")
 
@@ -392,9 +398,7 @@ def test_a_bot_from_another_checkout_stops_the_install_with_exit_4(
 def test_a_bot_still_running_in_this_checkout_blocks_the_bootstrap(world: DeployWorld) -> None:
     pid = world.spawn_orphan(f'cd "{world.repo}" && exec "{world.repo}/.venv/bin/python" -m bot')
     try:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and "bot" not in command_of(pid):
-            time.sleep(0.05)
+        await_bot_command(pid)
 
         outcome = world.run("install.sh")
 
@@ -412,3 +416,57 @@ def test_the_self_check_does_not_see_variables_exported_only_in_the_shell(
     outcome = world.run("install.sh", extra_env={"LEAKY_KEY": "1"})
 
     assert outcome.returncode == 0, outcome.output
+
+
+def start_framework_style_bot(world: DeployWorld, *, cwd: Path) -> int:
+    framework = world.root / "Frameworks" / "Python.app" / "Contents" / "MacOS" / "Python"
+    framework.parent.mkdir(parents=True, exist_ok=True)
+    if not framework.exists():
+        framework.symlink_to(os.path.realpath(sys.executable))
+    relaunch = f"import os; os.execv({str(framework)!r}, [{str(framework)!r}, '-m', 'bot'])"
+    pid = world.spawn_orphan(f'cd "{cwd}" && exec "{world.repo}/.venv/bin/python" -c "{relaunch}"')
+    await_bot_command(pid)
+    assert not command_of(pid).startswith(str(world.repo)), command_of(pid)
+    return pid
+
+
+def test_a_bot_whose_interpreter_path_differs_from_the_venv_is_stopped(world: DeployWorld) -> None:
+    pid = start_framework_style_bot(world, cwd=world.repo)
+    (world.repo / "run").mkdir()
+    (world.repo / "run" / "bot.pid").write_text(str(pid), encoding="utf-8")
+    try:
+        outcome = world.run("install.sh")
+
+        assert outcome.returncode == 0, outcome.output
+        assert wait_until_dead(pid)
+    finally:
+        kill_if_alive(pid)
+
+
+def test_a_framework_style_bot_from_another_checkout_exits_4(
+    world: DeployWorld, tmp_path: Path
+) -> None:
+    other = tmp_path / "elsewhere"
+    (other / "bot").mkdir(parents=True)
+    (other / "bot" / "__main__.py").write_text("import time\ntime.sleep(120)\n", encoding="utf-8")
+    pid = start_framework_style_bot(world, cwd=other)
+    (world.repo / "run").mkdir()
+    (world.repo / "run" / "bot.pid").write_text(str(pid), encoding="utf-8")
+    try:
+        outcome = world.run("install.sh")
+
+        assert outcome.returncode == 4
+        assert is_alive(pid)
+    finally:
+        kill_if_alive(pid)
+
+
+def test_a_framework_style_bot_in_this_checkout_blocks_the_bootstrap(world: DeployWorld) -> None:
+    pid = start_framework_style_bot(world, cwd=world.repo)
+    try:
+        outcome = world.run("install.sh")
+
+        assert outcome.returncode == 4
+        assert calls_starting_with(outcome.calls, "launchctl bootstrap") == []
+    finally:
+        kill_if_alive(pid)
