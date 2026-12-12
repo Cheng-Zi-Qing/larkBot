@@ -115,7 +115,9 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.listening`、`bot.shutting_down` | 主循环开始读消息、收到退出信号 |
 | `bot.message_received` | router 把一条消息交给 agent（request_id、sender_id、内容前 80 字） |
 | `bot.duplicate_skipped`、`bot.duplicate_content_skipped` | 重复投递的消息，或和正在执行的任务内容相同的消息，已跳过 |
-| `bot.intent_classified` | 有任务在执行时，新消息的意图分类结果 |
+| `bot.intent_classified` | 有任务在执行时，新消息的意图分类结果（source 是 rule 或 llm） |
+| `bot.intent_classify_failed` | 意图分类调用 LLM 出错（带模型名和堆栈），按 new_task 处理 |
+| `bot.reply_lost` | 对话的最终回复（答案或失败说明）没有发出去（带错误码 `transport.send_failed`） |
 | `bot.persona_switched` | 你说「切换到某角色」后切换了角色（request_id、角色 key） |
 | `bot.cancelled_reply_dropped`、`bot.cancelled_error_dropped` | 任务已被取消，丢弃它的回复或异常 |
 | `bot.plan_doc_failed` | 写执行计划文档失败（带错误码 `plan_doc.*`）；只记日志，任务照常执行，下一条记录会重试建文档 |
@@ -144,6 +146,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.already_running` | 要立即运行的任务还在运行 | `jobs.service.run_now`、`apply_change` |
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
 | `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |
+| `transport.send_failed` | lark-cli 发回复失败、超时或拒绝了 markdown 和纯文本两种格式 | `bot.transport.send_reply` |
 | `jobs.invalid_setting` | `JOBS_MAX_WORKERS` 不是正整数，或 `HEALTHCHECK_URL` 不以 http:// 或 https:// 开头 | `jobs.settings.load_settings` |
 
 ## 代码

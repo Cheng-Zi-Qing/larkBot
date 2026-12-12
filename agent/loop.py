@@ -59,7 +59,7 @@ def run(
     except _CancelledError:
         return ""
     except Exception as e:
-        if "bad" not in type(e).__name__.lower():
+        if not llm.is_bad_request(e):
             raise
         logger.log_error(request_id, "agent", "BadRequest_retry", stderr=str(e))
         hist.clear(chat_id)

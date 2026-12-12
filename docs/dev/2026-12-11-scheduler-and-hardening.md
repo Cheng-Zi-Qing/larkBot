@@ -185,6 +185,15 @@ jobs:
 | R9 | 启动自检：检查 lark-cli 的 bot 身份和 user 身份是否可用、LLM key 是否可用；任何一项失败都发提醒并写日志，不静默运行 |
 | R10 | 给 system prompt 和工具定义开 prompt 缓存（Anthropic 的 `cache_control`）。现在每一轮都把约 70 个工具定义重新发一遍，多轮任务的大部分输入 token 是重复的 |
 
+实现时的调整（PR 10）：
+- PR 10 拆成两个：10a 做 R3–R7、R10（对话里的消息处理和 LLM 调用），10b 做 R1、R2、R8、R9（进程、日志、启动自检）
+- R4：`llm.is_rate_limited`、`is_timeout`、`is_bad_request` 用 anthropic 和 openai 两个 SDK 的异常类判断；限流重试、清空历史重试、失败回复都改用它们。不再看类名或错误文本里的 "429"
+- R5：`LLM_FAST_MODEL` 留空时，主模型是 Claude 且没配 `ANTHROPIC_BASE_URL` 就用 `claude-haiku-5-5`，否则跟主模型（代理不一定有这个模型）。分类的 `max_tokens` 从 10 调到 256，因为新的小模型默认会先思考，10 个 token 可能一个字都输出不了。规则只判断明确的取消（`parse_confirmation` 判为 CANCEL），直接取消、不调 LLM。确认词不走规则：任务执行中判成 confirm 会取消当前任务、拿「好的」重新开一个，规则化以后每句「好的」都会打断任务，所以确认仍交给 LLM，这个行为要不要改等你定。其他情况仍交给 LLM，分类出错记 `bot.intent_classify_failed`，日志 `bot.intent_classified` 带 `source=rule|llm`
+- R6：去重按 6 小时 TTL 淘汰，最多记 5000 条，超出时丢最早的；时间用单调时钟，测试里注入
+- R7：`send_reply` 返回 `Ok(None)` 或 `Err("transport.send_failed")`。不自动重试：明确拒绝时本来就已改发纯文本，超时可能已经发出，重发会重复。对话的最终回复丢了记 `bot.reply_lost`
+- 顺带修了一个从 PR 1 就存在的问题：锁定的 anthropic 2.x 和 openai 3.x 改用 httpx2，`llm.py` 还在传 `httpx.Timeout`，两个 SDK 在发请求前就抛 TypeError，所以按 uv.lock 装出来的环境调不通 LLM。现在用各自 SDK 的 `Timeout`，并加了用真客户端发请求的测试（单元测试原来都 mock 了客户端，所以没发现）
+- R10：只在模型名以 `claude` 开头时加 `cache_control`（system 一段，加在最后一个工具上）；`LLM_PROMPT_CACHE=0` 可以关掉。OpenAI 兼容的接口不受影响
+
 ### 可维护性
 
 | # | 改法 |

@@ -6,8 +6,12 @@ import subprocess
 from typing import Any
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
+from bot import transport
 from bot.transport import dedup_check, seen, send_card, send_reply, update_card
+from shared.result import Err, Ok
 
 CHAT = "oc_chat"
 
@@ -160,3 +164,72 @@ def test_seen_peeks_without_recording() -> None:
     dedup_check("om-peek-1")
     assert seen("om-peek-1") is True
     assert seen("") is False
+
+
+def test_a_delivered_reply_reports_ok() -> None:
+    assert send_reply(CHAT, "hi", run=ScriptedLarkCli(0)) == Ok(None)
+
+
+def test_a_reply_rejected_in_both_formats_reports_send_failed() -> None:
+    sent = send_reply(CHAT, "hi", run=ScriptedLarkCli(1, 1))
+
+    assert isinstance(sent, Err)
+    assert sent.code == "transport.send_failed"
+
+
+def test_a_reply_the_cli_could_not_run_reports_send_failed() -> None:
+    sent = send_reply(CHAT, "hi", run=ScriptedLarkCli(error=OSError("no lark-cli")))
+
+    assert isinstance(sent, Err)
+    assert sent.code == "transport.send_failed"
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.seconds = 1000.0
+
+    def __call__(self) -> float:
+        return self.seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    fake = FakeClock()
+    monkeypatch.setattr(transport._Clock, "now", fake)
+    with transport._seen_lock:
+        transport._seen_messages.clear()
+    return fake
+
+
+def test_a_redelivered_message_within_the_ttl_is_a_duplicate(clock: FakeClock) -> None:
+    assert dedup_check("om_ttl") is False
+    clock.seconds += transport.DEDUP_TTL_SECONDS - 1
+
+    assert dedup_check("om_ttl") is True
+
+
+def test_a_message_id_is_forgotten_after_the_ttl(clock: FakeClock) -> None:
+    dedup_check("om_old")
+    clock.seconds += transport.DEDUP_TTL_SECONDS
+
+    assert seen("om_old") is False
+    assert dedup_check("om_old") is False
+
+
+def test_overflow_forgets_only_the_oldest_ids(clock: FakeClock) -> None:
+    for index in range(transport.DEDUP_CAPACITY + 1):
+        dedup_check(f"om_{index}")
+
+    assert seen("om_0") is False
+    assert seen("om_1") is True
+    assert seen(f"om_{transport.DEDUP_CAPACITY}") is True
+
+
+@settings(max_examples=50, deadline=None)
+@given(st.lists(st.sampled_from([f"om_{i}" for i in range(8)]), max_size=40))
+def test_a_message_id_is_reported_new_only_once_within_the_ttl(ids: list[str]) -> None:
+    with transport._seen_lock:
+        transport._seen_messages.clear()
+    reported_new = [message_id for message_id in ids if not dedup_check(message_id)]
+
+    assert sorted(reported_new) == sorted(set(ids))

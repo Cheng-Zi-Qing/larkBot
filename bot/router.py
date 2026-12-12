@@ -25,6 +25,7 @@ from bot.transport import dedup_check, send_reply
 from plans import journal as plan_journal
 from plans.journal import PlanAnswer, TaskOutcome
 from shared.confirmation import Answer, is_confirmation, parse_confirmation
+from shared.result import Err
 
 _CANCEL_KEYWORDS = (
     "取消",
@@ -40,7 +41,8 @@ _CANCEL_KEYWORDS = (
 )
 INTENTS = ("cancel", "supplement", "confirm", "status", "new_task")
 FALLBACK_INTENT = "new_task"
-INTENT_MAX_TOKENS = 10
+INTENT_MAX_TOKENS = 256
+SUPPLEMENT_MARK = "[补充]"
 INTENT_EXCERPT_CHARS = 200
 TITLE_CHARS = 50
 LOG_EXCERPT_CHARS = 80
@@ -76,6 +78,7 @@ class _ChatTask:
     cancel_event: threading.Event
     original_message: str
     request_id: str
+    supplements: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -117,11 +120,12 @@ def classify_intent(old_message: str, new_message: str) -> str:
             ],
             system="只输出一个分类词，不要输出其他内容。",
             tools=[],
-            model=config.LLM_MODEL,
+            model=config.LLM_FAST_MODEL,
             max_tokens=INTENT_MAX_TOKENS,
         )
         result = (response.text or "").strip().lower()
     except Exception:
+        logger.warning("bot.intent_classify_failed model=%s", config.LLM_FAST_MODEL, exc_info=True)
         return FALLBACK_INTENT
     if result in INTENTS:
         return result
@@ -215,11 +219,13 @@ def _handled_while_running(incoming: _Incoming) -> bool:
     if incoming.content.strip() == active.original_message.strip():
         logger.info("bot.duplicate_content_skipped request_id=%s", incoming.request_id)
         return True
-    intent = classify_intent(active.original_message, incoming.content)
+    ruled = _obvious_intent(incoming.content)
+    intent = ruled or classify_intent(active.original_message, incoming.content)
     logger.info(
-        "bot.intent_classified request_id=%s intent=%s old=%s",
+        "bot.intent_classified request_id=%s intent=%s source=%s old=%s",
         incoming.request_id,
         intent,
+        "rule" if ruled else "llm",
         active.original_message[:TITLE_CHARS],
     )
     handler = _WHILE_RUNNING.get(intent)
@@ -227,6 +233,19 @@ def _handled_while_running(incoming: _Incoming) -> bool:
         return False
     handler(incoming, active)
     return True
+
+
+def _obvious_intent(content: str) -> str | None:
+    if parse_confirmation(content) is Answer.CANCEL:
+        return "cancel"
+    return None
+
+
+def with_supplements(request: str, supplements: tuple[str, ...]) -> str:
+    if not supplements:
+        return request
+    lines = "\n".join(f"{SUPPLEMENT_MARK} {supplement}" for supplement in supplements)
+    return f"{request}\n\n{lines}"
 
 
 def _resume(incoming: _Incoming, active: _ChatTask) -> None:
@@ -261,8 +280,14 @@ def _supplement(incoming: _Incoming, active: _ChatTask) -> None:
         f"📝 收到补充，重新执行:\n原始: {active.original_message[:TITLE_CHARS]}\n"
         f"补充: {incoming.content[:TITLE_CHARS]}",
     )
-    merged = f"{active.original_message}\n\n[补充] {incoming.content}"
-    _start(incoming, merged, clear_history=True)
+    supplements = (*active.supplements, incoming.content)
+    _start(
+        incoming,
+        with_supplements(active.original_message, supplements),
+        clear_history=True,
+        request=active.original_message,
+        supplements=supplements,
+    )
 
 
 def _replace(incoming: _Incoming, active: _ChatTask) -> None:
@@ -325,7 +350,14 @@ def _first_user_message(chat_id: str) -> object:
     )
 
 
-def _start(incoming: _Incoming, content: str, *, clear_history: bool) -> None:
+def _start(
+    incoming: _Incoming,
+    content: str,
+    *,
+    clear_history: bool,
+    request: str | None = None,
+    supplements: tuple[str, ...] = (),
+) -> None:
     _run_task(
         incoming.request_id,
         incoming.chat_id,
@@ -333,6 +365,8 @@ def _start(incoming: _Incoming, content: str, *, clear_history: bool) -> None:
         content=content,
         message_id=incoming.message_id,
         clear_history=clear_history,
+        request=request,
+        supplements=supplements,
     )
 
 
@@ -344,9 +378,16 @@ def _run_task(
     content: str,
     message_id: str,
     clear_history: bool = True,
+    request: str | None = None,
+    supplements: tuple[str, ...] = (),
 ) -> None:
     cancel_event = threading.Event()
-    task = _ChatTask(cancel_event=cancel_event, original_message=content, request_id=request_id)
+    task = _ChatTask(
+        cancel_event=cancel_event,
+        original_message=request if request is not None else content,
+        request_id=request_id,
+        supplements=supplements,
+    )
     with _tasks_lock:
         old = _active_tasks.get(chat_id)
         if old:
@@ -406,13 +447,21 @@ def _process_message(
             return
         error_log.log_error(request_id, "bot", "AgentError", stderr=str(error))
         failure = _failure_reply(error)
-        send_reply(chat_id, _recorded(chat_id, failure, outcome=TaskOutcome.FAILED))
+        _send_final(request_id, chat_id, _recorded(chat_id, failure, outcome=TaskOutcome.FAILED))
         return
     if _was_cancelled(cancel_event):
         logger.info("bot.cancelled_reply_dropped request_id=%s", request_id)
         return
     answer = _with_routing_hint(reply if reply and reply.strip() else EMPTY_REPLY, content)
-    send_reply(chat_id, _recorded(chat_id, answer, outcome=TaskOutcome.DONE))
+    _send_final(request_id, chat_id, _recorded(chat_id, answer, outcome=TaskOutcome.DONE))
+
+
+def _send_final(request_id: str, chat_id: str, text: str) -> None:
+    sent = send_reply(chat_id, text)
+    if isinstance(sent, Err):
+        logger.error(
+            "bot.reply_lost request_id=%s code=%s message=%s", request_id, sent.code, sent.message
+        )
 
 
 def _plan_callback(
@@ -461,9 +510,9 @@ def _with_routing_hint(reply: str, content: str) -> str:
 def _failure_reply(error: Exception) -> str:
     name = type(error).__name__
     detail = str(error)[:ERROR_DETAIL_CHARS]
-    if "rate" in name.lower():
+    if llm.is_rate_limited(error):
         return "当前请求太频繁，请稍等片刻再试。"
-    if "timeout" in name.lower():
+    if llm.is_timeout(error):
         return "请求超时了，请稍后再试。"
     if "content-blocked" in detail or "content_blocked" in detail:
         return "请求被上游服务拦截，请稍后重试。如持续出现请联系管理员。"
