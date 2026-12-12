@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docs_access import collab_tools as docs_access_collab
 from docs_access import history as docs_access_history
 from docs_access import tools as docs_access_tools
 from shared.lark_cli import literal_value
@@ -293,6 +294,164 @@ register(
             ["mermaid"],
         ),
         python_func=docs_access_history.doc_diagram,
+    )
+)
+
+register(
+    ToolDef(
+        name="list_comments",
+        description="列出飞书文档的评论（默认只看未解决的），带评论 ID、所在段落和回复",
+        identity="user",
+        label="查看文档评论",
+        claude_schema=_schema(
+            "list_comments",
+            "List comments on a Lark document, unresolved only by default, with comment IDs, "
+            "anchored text and replies",
+            {
+                "doc": {"type": "string", "description": "Document URL or token"},
+                "unresolved_only": {"type": "boolean", "description": "Default true"},
+                "page_token": {"type": "string", "description": "page_token from the last page"},
+            },
+            ["doc"],
+        ),
+        python_func=docs_access_collab.list_comments,
+    )
+)
+
+register(
+    ToolDef(
+        name="add_comment",
+        description=(
+            "给飞书文档加评论。给 block_id（read_doc 的 detail=with-ids 取）就挂在那一段上，"
+            "不给就是全文评论。评论以你的身份发出，协作者能看到"
+        ),
+        identity="user",
+        category="write",
+        label="添加文档评论",
+        claude_schema=_schema(
+            "add_comment",
+            "Comment on a Lark document, anchored to a block when block_id is given "
+            "(from read_doc detail=with-ids), otherwise on the whole document",
+            {
+                "doc": {"type": "string", "description": "Document URL or token"},
+                "text": {"type": "string", "description": "Comment text"},
+                "block_id": {"type": "string", "description": "Block to anchor the comment to"},
+            },
+            ["doc", "text"],
+        ),
+        python_func=docs_access_collab.add_comment,
+    )
+)
+
+register(
+    ToolDef(
+        name="reply_comment",
+        description="回复飞书文档里的一条评论（comment_id 来自 list_comments）",
+        identity="user",
+        category="write",
+        label="回复文档评论",
+        claude_schema=_schema(
+            "reply_comment",
+            "Reply to a comment on a Lark document; comment_id comes from list_comments",
+            {
+                "doc": {"type": "string", "description": "Document URL or token"},
+                "comment_id": {"type": "string"},
+                "text": {"type": "string", "description": "Reply text"},
+            },
+            ["doc", "comment_id", "text"],
+        ),
+        python_func=docs_access_collab.reply_comment,
+    )
+)
+
+register(
+    ToolDef(
+        name="resolve_comment",
+        description="把飞书文档里的一条评论标为已解决",
+        identity="user",
+        category="write",
+        label="解决文档评论",
+        claude_schema=_schema(
+            "resolve_comment",
+            "Mark a comment on a Lark document as resolved",
+            {
+                "doc": {"type": "string", "description": "Document URL or token"},
+                "comment_id": {"type": "string"},
+            },
+            ["doc", "comment_id"],
+        ),
+        python_func=docs_access_collab.resolve_comment,
+    )
+)
+
+register(
+    ToolDef(
+        name="copy_doc",
+        description="复制一篇飞书文档（比如从模板新建），默认放进「我的空间」",
+        identity="user",
+        category="organize",
+        label="复制文档",
+        claude_schema=_schema(
+            "copy_doc",
+            "Copy a Lark document, e.g. to start from a template; lands in My Space unless a "
+            "folder is given",
+            {
+                "source": {"type": "string", "description": "Source document URL or token"},
+                "name": {"type": "string", "description": "Title of the copy"},
+                "folder": {"type": "string", "description": "Target folder token or URL"},
+            },
+            ["source", "name"],
+        ),
+        python_func=docs_access_collab.copy_doc,
+    )
+)
+
+register(
+    ToolDef(
+        name="list_doc_members",
+        description="查看飞书文档的协作者和各自的权限",
+        identity="user",
+        label="查看文档协作者",
+        claude_schema=_schema(
+            "list_doc_members",
+            "List a Lark document's collaborators and their permissions",
+            {"doc": {"type": "string", "description": "Document URL or token"}},
+            ["doc"],
+        ),
+        python_func=docs_access_collab.list_doc_members,
+    )
+)
+
+register(
+    ToolDef(
+        name="add_doc_member",
+        description=(
+            "给飞书文档添加协作者（会通知对方）。member_id 用 search_user 查到的 open_id，"
+            "或邮箱（member_type=email）、群（openchat）、部门（opendepartmentid）"
+        ),
+        identity="user",
+        category="write",
+        label="添加文档协作者",
+        claude_schema=_schema(
+            "add_doc_member",
+            "Share a Lark document with a person, group or department (they get notified)",
+            {
+                "doc": {"type": "string", "description": "Document URL or token"},
+                "member_id": {"type": "string", "description": "open_id, email, chat or dept ID"},
+                "member_type": {
+                    "type": "string",
+                    "enum": ["openid", "email", "openchat", "opendepartmentid"],
+                    "description": "Default openid",
+                },
+                "permission": {
+                    "type": "string",
+                    "enum": ["view", "edit", "full_access"],
+                    "description": "Default view",
+                },
+            },
+            ["doc", "member_id"],
+        ),
+        python_func=docs_access_collab.add_doc_member,
     )
 )
 

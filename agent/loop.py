@@ -390,7 +390,7 @@ def _handle_hitl_pause(
     plan_state.pending_calls = [call_signature(tc.name, tc.input) for tc in hitl_calls]
 
     tool_use_results = []
-    hitl_description = ""
+    hitl_descriptions: list[str] = []
 
     # Execute safe tools first
     if safe_calls:
@@ -423,14 +423,13 @@ def _handle_hitl_pause(
                 "is_error": True,
             }
         )
-        if not hitl_description:
-            hitl_description = desc
+        hitl_descriptions.append(desc)
 
     _append_tool_results(client, messages, tool_use_results, session_id)
 
-    if hitl_description:
+    if hitl_descriptions:
         confirm_text = (
-            f"⚠️ 即将执行: {hitl_description}\n"
+            f"{_pending_actions_text(hitl_descriptions)}\n"
             "确认后我将继续执行。\n（回复「执行」「好的」「确认」等继续，或告诉我取消/调整）"
         )
         messages.append({"role": "assistant", "content": confirm_text})
@@ -438,6 +437,13 @@ def _handle_hitl_pause(
         return confirm_text
 
     return None
+
+
+def _pending_actions_text(descriptions: list[str]) -> str:
+    if len(descriptions) == 1:
+        return f"⚠️ 即将执行: {descriptions[0]}"
+    numbered = "\n".join(f"{index}. {desc}" for index, desc in enumerate(descriptions, 1))
+    return f"⚠️ 即将执行以下 {len(descriptions)} 项操作（一次确认全部执行）:\n{numbered}"
 
 
 def _append_tool_results(

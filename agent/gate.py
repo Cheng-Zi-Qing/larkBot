@@ -4,7 +4,9 @@ from enum import Enum
 
 from agent.approvals import call_signature
 from agent.planner import PlanState
+from docs_access.collab import describe_comment, parse_grant
 from docs_access.requests import needs_confirmation
+from shared.result import Ok
 from tools import AUDIT_TOOLS, TOOL_REGISTRY
 
 
@@ -91,10 +93,22 @@ def build_plan_first_block_results(tool_calls: list) -> list[dict]:
     return results
 
 
+def _collaboration_description(tool_name: str, tool_input: dict) -> str:
+    if tool_name in ("add_comment", "reply_comment"):
+        return describe_comment(tool_name, tool_input)
+    if tool_name != "add_doc_member":
+        return ""
+    grant = parse_grant(tool_input)
+    return f"添加文档协作者（{grant.value.describe()}）" if isinstance(grant, Ok) else ""
+
+
 def describe_tool_action(tool_name: str, tool_input: dict, operation: str) -> str:
     """Build a human-readable description of a high-risk tool action."""
     op_labels = {"create": "创建", "update": "修改", "delete": "删除"}
     op_zh = op_labels.get(operation, operation)
+    special = _collaboration_description(tool_name, tool_input)
+    if special:
+        return f"{op_zh} — {special}"
 
     target = ""
     for key in ("title", "name", "subject", "doc", "app_token", "sheet", "url"):

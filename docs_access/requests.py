@@ -204,7 +204,7 @@ def _count(tool_input: Mapping[str, object], key: str, default: int) -> int:
 
 
 CONFIRMED_EDIT_COMMANDS = frozenset({"overwrite", "block_delete"})
-UNCONFIRMED_TOOLS = frozenset({"undo_doc_edit"})
+UNCONFIRMED_TOOLS = frozenset({"undo_doc_edit", "resolve_comment"})
 HISTORY_PAGE_SIZE = 20
 REVERT_WAIT_MS = 15_000
 

@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.12.0"
+version = "0.13.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -154,9 +154,10 @@ name = "docs_access layers point inward"
 type = "layers"
 layers = [
     "docs_access.history",
+    "docs_access.collab_tools",
     "docs_access.tools | docs_access.journal",
     "docs_access.gateway",
-    "docs_access.requests | docs_access.undo",
+    "docs_access.requests | docs_access.undo | docs_access.collab",
 ]
 
 [[tool.importlinter.contracts]]
@@ -273,6 +274,7 @@ source_paths = [
     "shared/restart_policy.py",
     "docs_access/requests.py",
     "docs_access/undo.py",
+    "docs_access/collab.py",
 ]
 pytest_add_cli_args_test_selection = [
     "tests/unit/jobs/",
@@ -280,5 +282,6 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/plans/",
     "tests/unit/docs_access/test_requests.py",
     "tests/unit/docs_access/test_undo.py",
+    "tests/unit/docs_access/test_collab.py",
 ]
 also_copy = ["jobs/", "shared/", "plans/", "docs_access/", "tests/", "config.py", "bot/", "pyproject.toml"]

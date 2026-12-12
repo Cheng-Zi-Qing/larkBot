@@ -2,7 +2,24 @@
 
 from __future__ import annotations
 
+import config
 from workflows import WorkflowDef, register
+
+
+def _template_steps() -> list[str]:
+    if not config.PRD_TEMPLATE_DOC:
+        return []
+    return [
+        f"copy_doc 复制 PRD 模板（{config.PRD_TEMPLATE_DOC}）新建文档，"
+        "再用 read_doc（outline、with-ids）看模板结构"
+    ]
+
+
+def _save_step() -> str:
+    if config.PRD_TEMPLATE_DOC:
+        return "用 edit_doc 按节填进复制出来的模板（block_replace / block_insert_after）"
+    return "保存为飞书文档"
+
 
 register(
     WorkflowDef(
@@ -23,10 +40,11 @@ register(
             "搜索相关任务（search_tasks）",
             "回忆历史对话（recall_memory）",
             "JTBD 分析：当[场景]，用户想要[行动]，以便[结果]",
+            *_template_steps(),
             "按 8 节模板生成 PRD",
             "RICE 优先级排序所有需求项",
             "可选：拆解为飞书任务（create_task）",
-            "保存为飞书文档",
+            _save_step(),
         ],
         tools_hint=[
             "search_docs",
@@ -78,6 +96,38 @@ register(
             "## 渠道矩阵（渠道/覆盖/成本/适配度）\n"
             "## 竞品 GTM 对比\n"
             "## 里程碑（阶段/目标/关键动作/时间）"
+        ),
+    )
+)
+
+register(
+    WorkflowDef(
+        id="resolve_comments",
+        name="处理评论",
+        persona="pm",
+        trigger_patterns=[
+            "处理评论",
+            "回复评论",
+            "评论处理",
+            "改评论",
+            "看评论",
+            "文档评论",
+            "未解决评论",
+            "未解决的评论",
+        ],
+        steps=[
+            "list_comments 列出未解决的评论",
+            "read_doc（detail=with-ids）读每条评论所在的段落",
+            "逐条给出改法，在聊天里列给用户，等用户确认要改哪些",
+            "按确认的改法用 edit_doc 改正文（按段落，改完回读）",
+            "reply_comment 回复每条评论，说明怎么改的；resolve_comment 标为已解决",
+            "汇总：改了几条、没改的几条和原因",
+        ],
+        tools_hint=["list_comments", "read_doc", "edit_doc", "reply_comment", "resolve_comment"],
+        output_template=(
+            "## 未解决评论 {N} 条\n"
+            "| # | 段落 | 评论 | 建议改法 |\n\n"
+            "确认要改哪几条后，我改正文、回复评论并标为已解决。"
         ),
     )
 )
