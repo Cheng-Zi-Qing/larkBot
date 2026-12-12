@@ -1,0 +1,333 @@
+# larkBot：定时任务管家 + 全面修复 开发文档
+
+- 日期：2026-12-11
+- 状态：已确认（2026-12-11，第 12 节全部按建议执行）
+- 分支：按第 11 节的 10 个 PR 拆开，每个 PR 一个分支，用 squash 合入 `main`
+
+## 1. 目标
+
+把 larkBot 从"只在收到飞书消息时才干活的助手"改成**定时任务管家**：
+
+1. 按计划执行一批定时任务（shell 命令任务，例如 X 帖子数据刷新、GitHub showcase 同步；也支持 LLM 巡检任务）
+2. 盯住每次执行的结果：失败、超时、该成功却一直没成功时，在飞书私聊里提醒；恢复正常时也告诉你
+3. 在飞书里查看和管理任务：查列表、看最近几次运行、手动跑一次、暂停或恢复；也能用自然语言增删改任务，改动前要你确认
+4. 任务定义统一放在一个 YAML 文件里，可以直接编辑，也可以通过飞书对话修改，两种方式改的是同一个文件
+5. 长期部署在那台常开的 Mac 上，用 launchd 保活
+6. 同时修完上次审查发现的全部问题
+7. 调整角色：保留管家、商业分析、产品经理、审核四个角色，去掉运营（见第 8 节）
+8. 加强飞书文档的操作能力：精确读写、版本回滚、评论协作、模板、表格（见第 9 节）
+
+不做：多用户/多租户、Web 管理界面、分布式调度。
+
+## 2. 总体结构
+
+```
+飞书私聊 ──► consumer（带重连） ──► router（只接受 owner 的消息）
+                                       │
+                ┌──────────────────────┼─────────────────────┐
+                ▼                      ▼                     ▼
+          斜杠命令 /jobs…         agent（对话）          确认码处理
+                │                      │ propose_job_change    │
+                ▼                      ▼                       ▼
+          jobs.service ◄──────────────────────────────── jobs.store（读写 jobs.yaml）
+                │
+   scheduler loop（注入时钟）──► runner（命令 / agent 任务）──► run 历史（SQLite）
+                                                │
+                                                ▼
+                                     notify.policy（纯函数）──► 飞书私聊 owner
+```
+
+新增目录 `jobs/`：
+
+| 模块 | 职责 |
+|---|---|
+| `jobs/spec.py` | YAML 的 pydantic 模型和校验（这是外部输入的边界，校验一次就行） |
+| `jobs/store.py` | 读写 `jobs.yaml`：用 ruamel.yaml 保留注释，原子写入，按 mtime 热加载 |
+| `jobs/schedule.py` | 计算下次触发时间：只用 APScheduler 3.x 的 `CronTrigger`/`IntervalTrigger` 解析 cron 和时区 |
+| `jobs/loop.py` | 调度循环；时钟和 sleep 由外部注入，测试时用假时钟 |
+| `jobs/runner.py` | 执行命令任务（进程组、超时、环境隔离、输出截断）和 agent 任务 |
+| `jobs/history.py` | 运行记录仓储接口，加 SQLite 实现和内存 fake |
+| `jobs/policy.py` | 纯函数：根据这次结果和历史，决定要不要发提醒、发什么 |
+| `jobs/notify.py` | 通知网关接口，加 lark-cli 实现和内存 fake |
+| `jobs/service.py` | 组装上面这些，给命令、agent 工具和调度循环调用 |
+
+调度器为什么不直接用 APScheduler 的 BackgroundScheduler：它自带线程和 jobstore，没法注入时钟，测不了错过触发、补跑、重叠这些情况。所以只借它成熟的 cron 解析和时区处理，循环自己写，大约 100 行。
+
+## 3. 任务定义（`data/jobs.yaml`）
+
+路径由 `JOBS_FILE` 配置，默认 `./data/jobs.yaml`。
+
+```yaml
+timezone: Asia/Shanghai
+digest_at: "09:00"
+jobs:
+  - id: x-stats-refresh
+    name: X 帖子数据刷新
+    type: command
+    schedule: "0 * * * *"
+    command: ["node", "~/evalcases-stats/evalcases-stats.mjs", "refresh", "--limit", "300"]
+    cwd: ~/evalcases-stats
+    env_file: ~/evalcases-stats/.env
+    timeout: 50m
+    expect_success_within: 3h
+    notify: {on_failure: true, on_recovery: true, on_success: false, repeat_every: 6}
+    enabled: true
+
+  - id: github-showcase
+    name: GitHub showcase 同步
+    type: command
+    schedule: "0 * * * *"
+    shell: "…（照搬那台 Mac 上 plist 里的 zsh -c 内容）"
+    timeout: 50m
+    expect_success_within: 3h
+
+  - id: weekday-brief
+    name: 工作日简报
+    type: agent
+    schedule: "30 8 * * 1-5"
+    persona: assistant
+    prompt: "汇总我今天的日程、未完成待办和未读重要邮件"
+    notify: {on_result: always}
+```
+
+字段规则：
+
+- `id`：唯一，`[a-z0-9-]+`；`type`：`command` 或 `agent`
+- `schedule`：五段 cron，或 `every: 15m` 这种写法
+- 命令任务的 `command`（argv 列表）和 `shell`（字符串，用 `/bin/zsh -c` 执行）二选一
+- `timeout` 默认 30m；超时后杀掉整个进程组
+- 环境变量：只给最小集合（PATH、HOME、LANG），再加上 `env_file` 和 `env:` 里写的。**不继承 larkBot 自己的密钥**（比如 ANTHROPIC_API_KEY）
+- `expect_success_within`：在这段时间里一直没有成功运行就提醒。这能兜住"调度器自己没触发"的情况
+- agent 任务的 `notify.on_result`：`always`、`changed` 或 `never`。agent 判断没有值得说的内容时，输出 `NO_UPDATE`，这次就不发消息
+- `enabled: false` 表示暂停。飞书里的暂停和恢复也是改这个字段
+
+文件改坏了（校验不通过）：继续用上一份有效配置运行，并在飞书提醒你具体是哪一行、哪个错误。
+
+## 4. 执行语义
+
+- **同一个任务不重叠**：上一次还没跑完时到了下一次触发时间，这次跳过，记一条 `skipped_overlap`，同类提醒每小时最多发一次
+- **错过的触发**（进程重启、机器睡眠）：在 `misfire_grace`（默认 10m）以内补跑一次，多次错过也只补一次；超出宽限时间的不补，记 `missed`，交给 `expect_success_within` 去兜底
+- **并发**：任务用独立的线程池（`JOBS_MAX_WORKERS`，默认 4），和对话的线程池分开
+- **输出**：数据库里只留最后 64KB，完整日志写到 `data/job-logs/<job_id>/<run_id>.log`，保留 30 天
+- **运行记录表** `job_runs`：run_id、job_id、scheduled_at、started_at、finished_at、status（ok / failed / timeout / skipped_overlap / missed / crashed）、exit_code、output_tail、trigger（schedule / manual / catchup）
+- **agent 任务**：用独立的会话（`job:<id>`），不碰你的对话历史和记忆；轮数上限单独配置。默认只开放只读工具，因为无人值守时没人能确认写操作。如果任务确实需要写，比如"每周一把周报写进飞书文档"，要在 YAML 里用 `allow_write` 明确列出允许的操作，而且只能是不会破坏已有内容的写法：新建文档、在文档末尾追加、往表格追加行。整篇覆盖、删除、发消息、发邮件在无人值守时一律禁止。`allow_write` 也属于第 6 节说的需要确认码的改动
+
+## 5. 提醒规则（`jobs/policy.py`，纯函数，有性质测试）
+
+| 情况 | 行为 |
+|---|---|
+| 第一次失败或超时 | 立即提醒：任务名、退出码、耗时、最后 30 行输出、run_id |
+| 连续失败 | 每失败 `repeat_every` 次（默认 6 次）再提醒一次，附上"已连续失败 N 次" |
+| 失败后第一次成功 | 发"已恢复"，附上中断了多久 |
+| 超过 `expect_success_within` 没成功 | 发"疑似停摆"；恢复之前不再重复发 |
+| 每天 `digest_at` | 发日报：过去 24 小时每个任务的成功数、失败数，有没有停摆 |
+| larkBot 启动 | 发"已启动"，附上上次退出时间、这次版本号，以及停机期间错过了哪些任务 |
+
+每条提醒带幂等键 `job:<run_id>:<kind>`（用 lark-cli 的 `--idempotency-key`），重试发送也不会重复。
+
+## 6. 飞书里的管理方式
+
+斜杠命令（不经过 LLM，结果确定）：
+
+| 命令 | 作用 |
+|---|---|
+| `/jobs` | 列出全部任务：状态、下次运行时间、上次结果 |
+| `/job <id>` | 任务详情和最近 10 次运行 |
+| `/logs <id> [n]` | 第 n 次运行的输出末尾（默认最近一次） |
+| `/run <id>` | 立即跑一次 |
+| `/pause <id>`、`/resume <id>` | 暂停、恢复（会写回 YAML） |
+| `/digest` | 立即发一份日报 |
+
+自然语言修改：比如"每天 9 点帮我查一下 xxx"。
+
+1. agent 调用新工具 `propose_job_change`，生成要做的改动（新增、修改或删除），以及改完后的 YAML 片段
+2. bot 把差异和一个 4 位确认码发给你，例如"回复 `确认 K7Q2` 生效，10 分钟内有效"
+3. 只有你回复的**整条消息**等于"确认 K7Q2"时，router 才会直接调用 `jobs.store` 写入。这一步不经过 LLM，所以网页内容里注入的指令改不了你的任务
+4. 新增或修改 `command`/`shell` 任务时，确认消息里会把完整命令原样展示出来
+
+还会新增只读工具 `list_jobs`、`get_job_runs`，你可以直接问"昨晚哪些任务失败了"。
+
+## 7. 全面修复清单（对应上次审查）
+
+### 安全和正确性
+
+| # | 问题 | 改法 | 测试 |
+|---|---|---|---|
+| S1 | 谁都能私聊 bot，用你的身份操作飞书 | 新增必填配置 `OWNER_OPEN_ID`，缺失时不启动；不是你发的消息直接丢弃，并记日志 `bot.sender_rejected` | 别人发的消息不进入任何处理流程 |
+| S2 | "先别执行"会被当成确认 | 抽出一个统一的 `parse_confirmation()`，router 和 planner 都用它：去掉标点后整条消息等于确认词才算确认；含否定词（别、不、先不、不要、取消…）一律不算确认 | 性质测试：任何含否定词的消息都不会被判成确认；列举测试覆盖 "book"、"google" 等误判 |
+| S3 | 高危工具确认一次，后面同名调用全部放行 | 确认绑定到单次调用：工具名 + 规范化后参数的哈希 | 确认了发给 A 的邮件，发给 B 时仍然要确认 |
+| S4 | 线程池被占满时"取消"无法处理 | 路由和对话执行分成两个线程池（路由 2 个线程，对话 4 个），任务调度再单独一个池 | 4 个长任务在跑时，取消消息能在 1 秒内被处理 |
+| S5 | 同一个会话连发两条消息时，可能启动两个 agent | 路由判断按 chat_id 加锁 | 并发送两条消息，只会有一个活跃任务 |
+| S6 | 记忆会话是进程级全局变量，定时任务一跑就会混进你的对话历史 | 只服务你一个人，所以人设保持全局一份即可；记忆会话分成两类：你的对话一个会话，每个定时 agent 任务一个独立会话 `job:<id>` | 定时任务跑完后，你的对话历史和记忆里没有它的内容 |
+| S7 | Dockerfile 启动 `bot.py`，但这个文件已经不存在 | 按第 12 节第 5 条，删除 Dockerfile、docker-compose.yml、.dockerignore | 无（删除） |
+
+### 可靠性
+
+| # | 改法 |
+|---|---|
+| R1 | consumer 退出后按指数退避重启（1s 起，最长 60s）；10 分钟内重启超过 5 次就在飞书提醒你 |
+| R2 | 工具子进程改用进程组执行，取消时一起杀掉；LLM 请求只能等它超时，文档里写明 |
+| R3 | "补充"改成保存原始消息加补充列表，拼接时只拼一层，不再越叠越长 |
+| R4 | 重试和清空历史按 SDK 的异常类型判断（BadRequestError、RateLimitError、APITimeoutError），不再匹配类名字符串 |
+| R5 | 意图分类用新配置 `LLM_FAST_MODEL`（默认用小模型）；明显的确认、取消用规则直接判断，不调用 LLM |
+| R6 | 去重缓存改成按 TTL 淘汰，不再在超过 500 条时整个清空 |
+| R7 | `send_reply` 返回成功或失败（带错误码 `transport.send_failed`），调用方据此决定是否重试 |
+| R8 | 日志统一成结构化 JSON，自动带 request_id、job_id、run_id；事件名用 `模块.事件` 格式；替换掉散落的 `print` |
+| R9 | 启动自检：检查 lark-cli 的 bot 身份和 user 身份是否可用、LLM key 是否可用；任何一项失败都发提醒并写日志，不静默运行 |
+| R10 | 给 system prompt 和工具定义开 prompt 缓存（Anthropic 的 `cache_control`）。现在每一轮都把约 70 个工具定义重新发一遍，多轮任务的大部分输入 token 是重复的 |
+
+### 可维护性
+
+| # | 改法 |
+|---|---|
+| M1 | 删除 `agent/_legacy.py`、`bot/_legacy.py` 和 `AGENT_LEGACY`/`BOT_LEGACY` 开关 |
+| M2 | `tools.py` 按领域拆成 `tools/` 包（im、docs、base、sheets、calendar、task、mail、drive、wiki…），对外的导入名保持不变 |
+| M3 | `memory.py` 拆成 `memory/` 包（session、cache、doc_index、recall） |
+| M4 | 加 `pyproject.toml`，用 uv 管理依赖并提交 `uv.lock`；ruff 做 lint 和格式化；测试迁到 `tests/`，改用 pytest，性质测试用 hypothesis；加 GitHub Actions 跑 ruff 和 pytest |
+| M5 | 默认模型更新为当前型号（实现时用 claude-api skill 核对型号 ID，不凭记忆写） |
+| M6 | 版本号从 `0.2.0` 开始；会发给使用者的改动合并后打 `v<version>` tag |
+
+新代码按 coding-standards 写：不写注释，预期内的失败返回 Result（错误码如 `jobs.invalid_spec`、`jobs.not_found`），时间、ID、随机数都通过注入。旧代码只在这次要改到的地方顺手调整，不全量重写。
+
+## 8. 角色调整
+
+保留 4 个角色：
+
+| 角色 | 命令 | 侧重 |
+|---|---|---|
+| 管家（默认） | `/assis` | 日程、待办、邮件、会议纪要、周报早报，以及定时任务管理 |
+| 商业分析 | `/assis-a` | 市场全景、可行性评估、行业快扫，产出放进飞书文档和表格 |
+| 产品经理 | `/assis-p` | PRD、GTM、竞品，侧重文档的撰写和迭代修改 |
+| 审核 | `/assis-r` | 事实核查和报告审阅，把意见以评论的形式留在文档对应的段落上 |
+
+去掉运营：
+
+- 删除 `personas/ops.py`、`persona_tools/ops.py`（content_research_brief、campaign_tracker 两个工具）、`workflows/content_plan.py`（4 个工作流）
+- 删除 `/assis-o` 命令；`config.PERSONAS` 里的 ops 条目；`personas/base.py` 里"analyst → pm → ops"的链路描述和"ops 类 14 天"的时效规则
+- `workflows/daily_ops.py` 实际属于管家（会议纪要、周报、早报、待办同步），不是运营。它保留，改名为 `workflows/assistant_routines.py`，免得和被删掉的运营混淆
+- 人设现在有两处定义：`config.PERSONAS` 和 `personas/` 包。合并成只用 `personas/` 一处
+
+测试：发 `/assis-o` 时提示"没有这个角色"，并列出现有角色；其余 4 个角色的工具集合和工作流匹配跟改动前一致。
+
+## 9. 飞书文档能力加强
+
+现在的文档工具只用到了 lark-cli 很小一部分：读文档只能整篇读，改文档只有追加、覆盖、行内替换三种。长 PRD 整篇读进来会撑爆上下文；只改一节也只能整篇覆盖，容易误伤别的段落，改坏了也没办法回退。
+
+### 9.1 精确读取
+
+- `read_doc` 增加参数 `scope`：`outline`（只要大纲）、`section`（某一节）、`range`（指定段落区间）、`keyword`（关键词附近）、`full`（整篇）；`detail=with-ids` 时返回段落 ID，后面精确编辑要用到
+- 超过 `DOC_READ_MAX_CHARS`（默认 2 万字）的文档，先只返回大纲，并提示 agent 按节读取，不再整篇塞进上下文
+- 每次读取都记下文档的 `revision_id`，写入时会用到
+
+### 9.2 精确编辑
+
+- `edit_doc` 增加按段落操作：替换、在某段之后插入、删除、移动、复制插入，都按段落 ID 指定位置（lark-cli 的 block_replace、block_insert_after、block_delete、block_move_after、block_copy_insert_after）
+- 防覆盖：写入时带上读取时记下的 `revision_id`。如果文档在这之后被人改过，写入失败，agent 重新读一遍再改，不会覆盖掉别人的修改
+- 写完回读被改的那一段，确认内容真的写进去了；没写进去按失败处理，不再报"已完成"
+- 新增 `doc_diagram`：在文档里插入或更新画板，内容用 mermaid 描述（PRD 里的流程图、架构图）
+- 新增 `rename_doc`（drive +update-title）
+- 确认规则：整篇覆盖和删除段落要你确认；追加、插入、替换单个段落不用确认，但都可以撤销（见 9.3）
+
+### 9.3 版本和撤销
+
+- 每次 agent 写文档，都记下写之前和写之后的版本号，存进现有的 `doc_audit` 审计记录
+- 新命令 `/undo`：把 bot 最近一次写的文档回滚到写之前的版本（docs +history-revert，轮询到回滚完成为止）。`/undo <文档链接>` 回滚指定文档最近一次被 bot 写的改动
+- 新工具 `doc_history`：列出文档的历史版本；`doc_revert`：回滚到指定版本（要你确认）
+- 表格和幻灯片的 history 命令格式和文档一样，同样纳入撤销
+
+### 9.4 评论协作（审核和产品经理用）
+
+- 新工具：`list_comments`（可只看未解决的）、`add_comment`（可以锚定到具体段落）、`reply_comment`、`resolve_comment`
+- 审核角色的新工作流"审阅文档"：读全文，把每条意见作为评论锚定到对应段落，最后在聊天里给一份汇总，附上评论数和最严重的几条
+- 产品经理的新工作流"处理评论"：列出未解决的评论，逐条给出改法，你确认后改正文，回复评论说明怎么改的，然后标为已解决
+
+### 9.5 模板、整理和共享
+
+- `copy_doc`（drive +copy）：从模板新建。配置项 `PRD_TEMPLATE_DOC` 指向你的 PRD 模板，产品经理写 PRD 时先复制模板再填内容
+- `list_doc_members`、`add_doc_member`：查看和添加协作者。添加要你确认，确认消息里会列出对方是谁、给的什么权限
+- wiki 增加 `wiki_copy_node`
+
+### 9.6 表格（分析角色用）
+
+现在只有读、追加、查找三个工具，分析结果没法以带类型、带图表的表格交付。
+
+- `sheet_read`：按范围读，返回带类型的表（sheets +table-get / +csv-get）
+- `sheet_write`：写入带类型的表或 CSV（+table-put / +csv-put），数字和日期保持原类型
+- `sheet_create`：新建表格时直接写入数据（+workbook-create）
+- `sheet_chart`：按数据范围生成基础图表（+chart-create-basic）
+- 原来的 `read_sheet`、`create_sheet`、`append_sheet`、`find_sheet` 保留，内部改成调用上面这些，对外的名字不变
+
+### 9.7 控制工具数量
+
+工具从约 70 个增加到 90 个左右，每个角色只加载自己需要的工具类别（沿用现有的 `PERSONA_CATEGORIES`，并改成按会话取角色）。加上 R10 的 prompt 缓存，新增工具对费用和响应速度的影响可以控制住。
+
+### 测试
+
+- 每个新工具：至少一个成功用例，每种主要错误码一个用例（文档不存在、无权限、版本冲突）
+- 用假的 lark-cli 网关（内存 fake），记录收到的 argv 并返回预设的输出，验证参数拼装正确
+- 撤销：写入、撤销、再读，内容回到写之前
+- 版本冲突：读完之后模拟别人改过文档，写入必须失败，并提示重新读取
+- 在真实飞书上做一次冒烟测试（一份测试文档：读大纲、改一节、加评论、撤销），清单写在 `docs/dev/smoke-docs.md`，每次改文档工具后手动跑一遍
+
+## 10. 部署到常开的 Mac
+
+新增 `deploy/`：
+
+- `deploy/launchd/com.larkbot.agent.plist`：`RunAtLoad`、`KeepAlive`、`ThrottleInterval=10`；PATH 包含 `/opt/homebrew/bin`（lark-cli 和 node 都在这里）；日志写到 `~/Library/Logs/larkbot.log`
+- `deploy/install.sh`：检查 uv、lark-cli 和 node → `uv sync` → 检查 `.env` 的必填项 → 运行启动自检 → 安装 plist 并 `launchctl bootstrap`
+- `deploy/README.md`：安装、升级（`git pull && uv sync && launchctl kickstart -k`）、回滚步骤
+
+我连不上那台 Mac，所以在那台机器上的操作由你执行，我会提供逐条命令。
+
+**两个现有任务的迁移步骤**（避免两边同时跑、push 冲突）：
+
+1. 部署 larkBot，`jobs.yaml` 里这两个任务先设成 `enabled: false`
+2. 在那台 Mac 上 `launchctl bootout` 掉 `com.evalcases.x-stats-refresh` 和 `com.evalcases.github-showcase`，plist 改名留作备份
+3. 在飞书里依次 `/resume x-stats-refresh`、`/resume github-showcase`，再各 `/run` 一次，确认成功
+4. 观察 24 小时，看第二天的日报
+5. 回滚：`/pause` 这两个任务，把 plist 改回原名，再 `launchctl bootstrap`
+
+这两个任务的命令要以那台 Mac 上 plist 的实际内容为准。上面 YAML 里的写法来自我之前的笔记，迁移前需要你把两个 plist 的内容贴给我核对。
+
+## 11. PR 拆分和顺序
+
+定时任务的核心和部署往前排，好让它尽早在那台 Mac 上跑起来；文档能力加强放在后面。
+
+| PR | 内容 | 是否改变行为 |
+|---|---|---|
+| 1 `chore` | M4 工程化（pyproject、uv、ruff、pytest、CI、Claude hooks、CONVENTIONS.md），M1 删除 legacy，S7 删除 Docker | 否 |
+| 2 `refactor` | M2、M3 拆分 tools.py 和 memory.py，只搬代码 | 否（现有测试全部通过） |
+| 3 `refactor` | 第 8 节：去掉运营角色，人设定义合并成一处 | 是（去掉运营） |
+| 4 `fix` | S1–S6 | 是 |
+| 5 `fix` | R1–R10 | 是 |
+| 6 `feat` | jobs 核心：spec、store、schedule、loop、runner、history、policy、notify，加斜杠命令 | 新功能 |
+| 7 `feat` | deploy/、启动通知、迁移文档、M5、M6，打 tag。**合并后就可以部署到那台 Mac 上使用** | 新功能 |
+| 8 `feat` | 9.1–9.3：精确读取、精确编辑、版本和撤销 | 新功能 |
+| 9 `feat` | 9.4–9.7：评论协作、模板和共享、表格、按角色加载工具 | 新功能 |
+| 10 `feat` | 自然语言管理任务（propose_job_change 和确认码）、agent 任务（含 allow_write）、日报 | 新功能 |
+
+每个 PR 都先写失败的测试，再写实现；提 PR 前跑完整的 ruff 和 pytest；PR 描述写清为什么改、改了什么、怎么验证的。提交作者沿用仓库历史里的 `ZiqingCheng <ziqcheng@outlook.com>`（只在本仓库设置）。
+
+## 12. 决策建议（我的建议，等你拍板）
+
+前提：**larkBot 只服务你一个人**。不是你本人发的消息一律丢弃；群聊不处理；不做多用户。
+
+| # | 问题 | 我的建议 | 好处 | 代价 |
+|---|---|---|---|---|
+| 1 | 时区 | 固定按 `Asia/Shanghai` | 和现有日志的 +8 时区一致；不受那台 Mac 系统时区设置影响 | 你出差到别的时区时，任务仍按北京时间跑 |
+| 2 | 提醒发到哪 | 先由 bot 私聊你；预留 `ALERT_CHAT_ID`，以后想换成只有你和 bot 的告警群时改一个配置就行 | 不用额外建群；和 bot 对话在同一个地方 | 告警和日常对话混在一起，没法单独设置免打扰 |
+| 3 | 谁来监控 larkBot 自己 | 接 healthchecks.io 免费版；不配置 URL 时这个功能自动关闭 | 整台 Mac 断网、关机或卡死时，几分钟内就有邮件提醒，这是唯一能发现"彻底沉默"的办法 | 多一个第三方服务。它只收到定时 ping，不含任何内容，但能看到 ping 的时间和来源 IP |
+| 3' | 备选：不接外部服务 | 把每天的日报当作"活着"的信号，早上没收到日报就说明出了问题 | 零依赖 | 最长要一天才能发现，而且得靠你自己留意"没收到" |
+| 4 | 两个现有任务什么时候迁 | 分两步：X 数据刷新先迁（Vercel 上还有备份 cron 兜着）；showcase 同步在 larkBot 稳定运行一周后再迁 | 万一 larkBot 有问题，X 数据有 Vercel 兜底；showcase 没有备份，等验证稳定后再迁更稳妥 | 有一周时间两套调度并存，要分别看 |
+| 4' | 备选：两个一起迁 | 部署当天一起切换 | 一步到位 | showcase 同步没有备份，larkBot 出问题时会直接停掉 |
+| 5 | Docker | 删掉 Dockerfile 和 docker-compose | 只在那台 Mac 上用 launchd 运行，Docker 用不到；少维护一份 | 以后想搬到云服务器要重写，大概 15 行 |
+| 6 | 幻灯片 | 这次不加强，保留现有的"新建幻灯片" | 你没提到幻灯片；幻灯片按 XML 逐页修改比较脆，测试成本高 | 要改幻灯片还得自己动手 |
+| 7 | PRD 模板 | 你有模板就用你的；没有的话我按 `workflows/prd.py` 的结构在你飞书里建一份模板文档（建之前会先确认），链接写进配置 | 模板放在飞书里，你直接在飞书改模板就行，不用改代码；每份 PRD 的结构一致 | 要多维护一份模板文档 |
+| 8 | `/undo` 时你在 bot 之后手动改过文档 | 先提醒你"这篇文档在 bot 改完后被手动改过，回滚会一起撤掉"，并附上被改动的段落，你确认后才回滚 | 不会悄悄丢掉你的修改 | 多一步确认 |
+| 8' | 备选：只撤回 bot 改过的段落 | 按审计记录逐段还原 | 能保住你的手动修改 | 段落被移动或合并过就容易还原错，实现和测试都复杂，不推荐 |
+| 9 | 添加协作者（`add_doc_member`） | 保留，每次都要你确认，确认消息里写清对方是谁、给什么权限 | 让 bot 把你的 PRD 或分析报告共享给同事时会用到 | 这是会把你的文档给别人看的操作，只能靠每次确认来把关 |
+| 10 | 通过飞书对话新增或修改任务时的确认码 | 保留，即使只有你一个人用 | 能挡住网页或文档内容里的注入：agent 读了被污染的网页，最多只能"提议"一个任务，没有你的确认码改不了 | 每次改任务要多回一条消息 |
+| 11 | 依赖管理 | 用 uv，提交 `uv.lock` | 安装快，依赖版本锁死，两台 Mac 装出来的环境一致 | 那台 Mac 要先 `brew install uv` |
+| 12 | 模型 | 对话和巡检用 Sonnet 档，意图分类和日报汇总用 Haiku 档；具体型号 ID 实现时用 claude-api skill 核对 | 质量和成本比较均衡；小模型做分类又快又便宜 | 复杂的分析报告在 Sonnet 档质量可能不如 Opus；需要时可以按任务单独指定模型 |
+
+还需要你提供：那台 Mac 上 `com.evalcases.x-stats-refresh` 和 `com.evalcases.github-showcase` 两个 plist 的内容，用来核对迁移命令。

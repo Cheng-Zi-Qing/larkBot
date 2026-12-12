@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -f package.json ]]; then exec npm run --silent check; fi
+if [[ -f justfile ]]; then exec just check; fi
+if [[ -f Makefile ]]; then exec make --silent check; fi
+
+echo "No check command found. Add one as described in lint.md." >&2
+exit 1

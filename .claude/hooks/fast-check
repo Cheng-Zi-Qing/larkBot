@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+file="$1"
+
+run_affected_tests() {
+  if [ -f package.json ] && jq -e '.scripts["check:fast"]' package.json >/dev/null 2>&1; then
+    npm run --silent check:fast -- "$file"
+  elif [ -f Makefile ] && grep -qE '^check-fast:' Makefile; then
+    make -s check-fast FILE="$file"
+  elif [ -f justfile ] && grep -qE '^check-fast\b' justfile; then
+    just check-fast "$file"
+  fi
+}
+
+case "$file" in
+  *.ts | *.tsx)
+    npx --no-install eslint --max-warnings 0 "$file"
+    npx --no-install tsc --noEmit --incremental
+    ;;
+  *.py)
+    uv run --frozen ruff check "$file"
+    uv run --frozen ruff format --check "$file"
+    ;;
+  *.go)
+    golangci-lint run "$(dirname "$file")"
+    ;;
+  *.rs)
+    cargo clippy --quiet --all-targets -- -D warnings -A clippy::too_many_lines
+    ;;
+  *)
+    exit 0
+    ;;
+esac
+
+run_affected_tests

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from . import assistant, pm, analyst, ops  # noqa: F401 — registers tools
+# Import order sets the LLM tool order; pinned by test_registration_order.py.
+# isort: off
+from . import assistant, pm, analyst, ops  # noqa: F401
+# isort: on
 
 PERSONA_CATEGORIES: dict[str, set[str] | None] = {
     "assistant": None,  # all categories

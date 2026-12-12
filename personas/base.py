@@ -1,4 +1,5 @@
 """Shared behavior rules and base types for all personas."""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -27,10 +28,10 @@ BASE_RULES = (
     "你有 submit_plan 工具可用——当任务涉及3步以上操作时，必须先提交计划等用户确认后再执行。"
     "任务完成后，回复中必须包含交付物的链接或关键信息。"
     "\n\n[文档链接格式] 创建/编辑飞书文档时插入链接："
-    "默认 XML 格式用 <a href=\"URL\">显示文字</a>；"
+    '默认 XML 格式用 <a href="URL">显示文字</a>；'
     "Markdown 格式用 [显示文字](URL)。"
-    "链接预览卡片用 <a type=\"url-preview\" href=\"URL\">标题</a>；"
-    "书签块用 <bookmark name=\"标题\" href=\"URL\"></bookmark>。"
+    '链接预览卡片用 <a type="url-preview" href="URL">标题</a>；'
+    '书签块用 <bookmark name="标题" href="URL"></bookmark>。'
     "绝对不要用纯文本 URL 或错误的链接语法。"
     "\n\n[跨角色协作] "
     "静默借用：跨角色需求时静默调用其他角色框架，不标注来源。"

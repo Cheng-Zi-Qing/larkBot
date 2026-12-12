@@ -33,7 +33,8 @@ cmd_start() {
 
     echo "Starting $APP_NAME..."
     cd "$ROOT_DIR"
-    nohup python3 -m bot >> "$LOG_FILE" 2>&1 &
+    uv sync --frozen --quiet
+    nohup "$ROOT_DIR/.venv/bin/python" -m bot >> "$LOG_FILE" 2>&1 &
     local pid=$!
     echo "$pid" > "$PID_FILE"
     sleep 1

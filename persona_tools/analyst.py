@@ -1,9 +1,9 @@
 """Analyst 专属工具: market_scanner, acquisition_research"""
+
 from __future__ import annotations
 
-from tools import ToolDef, register, _schema
-from persona_tools._helpers import safe_call, llm_generate, save_to_doc
-
+from persona_tools._helpers import llm_generate, safe_call, save_to_doc
+from tools import ToolDef, _schema, register
 
 # ---------------------------------------------------------------------------
 # market_scanner
@@ -47,39 +47,63 @@ def market_scanner(inputs: dict, context: dict) -> str:
 
     parts = []
 
-    overview = safe_call(rid, "web_research", {
-        "topic": f"{market} market size growth trends {time_window} 2024 2025",
-    })
+    overview = safe_call(
+        rid,
+        "web_research",
+        {
+            "topic": f"{market} market size growth trends {time_window} 2024 2025",
+        },
+    )
     if overview:
         parts.append(f"## 市场概览\n{overview}")
 
-    funding = safe_call(rid, "web_search", {
-        "query": f"{market} startup funding round investment recent {time_window}",
-    })
+    funding = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{market} startup funding round investment recent {time_window}",
+        },
+    )
     if funding:
         parts.append(f"## 融资动态\n{funding}")
 
-    launches = safe_call(rid, "web_search", {
-        "query": f"{market} new product launch startup {time_window}",
-    })
+    launches = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{market} new product launch startup {time_window}",
+        },
+    )
     if launches:
         parts.append(f"## 新产品上线\n{launches}")
 
-    pain_points = safe_call(rid, "web_search", {
-        "query": f"{market} user complaints pain points unmet needs reddit",
-    })
+    pain_points = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{market} user complaints pain points unmet needs reddit",
+        },
+    )
     if pain_points:
         parts.append(f"## 用户痛点\n{pain_points}")
 
-    pestle = safe_call(rid, "web_search", {
-        "query": f"{market} regulation policy government impact {time_window}",
-    })
+    pestle = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{market} regulation policy government impact {time_window}",
+        },
+    )
     if pestle:
         parts.append(f"## 政策法规\n{pestle}")
 
-    tech_trends = safe_call(rid, "web_search", {
-        "query": f"{market} technology disruption innovation trend {time_window}",
-    })
+    tech_trends = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{market} technology disruption innovation trend {time_window}",
+        },
+    )
     if tech_trends:
         parts.append(f"## 技术趋势\n{tech_trends}")
 
@@ -100,7 +124,9 @@ def market_scanner(inputs: dict, context: dict) -> str:
         return f"未能获取到关于 {market} 的市场数据。请检查网络或换个关键词。"
 
     collected = "\n\n".join(parts)
-    prompt = f"目标市场: {market}\n时间窗口: {time_window}\n专项视角: {lens or '综合'}\n\n{collected}"
+    prompt = (
+        f"目标市场: {market}\n时间窗口: {time_window}\n专项视角: {lens or '综合'}\n\n{collected}"
+    )
     result = llm_generate(prompt, _MARKET_SCANNER_SYSTEM)
 
     if inputs.get("save") and result:
@@ -110,26 +136,40 @@ def market_scanner(inputs: dict, context: dict) -> str:
     return result
 
 
-register(ToolDef(
-    name="market_scanner",
-    description="市场机会扫描（融资+新品+痛点三角验证）",
-    identity="",
-    category="research",
-    label="市场扫描",
-    claude_schema=_schema(
-        "market_scanner",
-        "Scan a market for opportunities by triangulating funding signals, new product launches, "
-        "and user pain points. Returns ranked opportunity hypotheses with supporting evidence.",
-        {
-            "market": {"type": "string", "description": "Market segment or category (e.g. 'Southeast Asia fintech')"},
-            "time_window": {"type": "string", "description": "Time scope: week, month, quarter (default month)"},
-            "lens": {"type": "string", "description": "Optional focus: funding, product_launches, regulatory, underserved"},
-            "save": {"type": "boolean", "description": "Save result as a Lark document (default false)"},
-        },
-        ["market"],
-    ),
-    python_func=market_scanner,
-))
+register(
+    ToolDef(
+        name="market_scanner",
+        description="市场机会扫描（融资+新品+痛点三角验证）",
+        identity="",
+        category="research",
+        label="市场扫描",
+        claude_schema=_schema(
+            "market_scanner",
+            "Scan a market for opportunities by triangulating funding signals, new product launches, "
+            "and user pain points. Returns ranked opportunity hypotheses with supporting evidence.",
+            {
+                "market": {
+                    "type": "string",
+                    "description": "Market segment or category (e.g. 'Southeast Asia fintech')",
+                },
+                "time_window": {
+                    "type": "string",
+                    "description": "Time scope: week, month, quarter (default month)",
+                },
+                "lens": {
+                    "type": "string",
+                    "description": "Optional focus: funding, product_launches, regulatory, underserved",
+                },
+                "save": {
+                    "type": "boolean",
+                    "description": "Save result as a Lark document (default false)",
+                },
+            },
+            ["market"],
+        ),
+        python_func=market_scanner,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
@@ -175,39 +215,63 @@ def acquisition_research(inputs: dict, context: dict) -> str:
     query_base = " ".join(filter(None, [target, product, market]))
     parts = []
 
-    strategy = safe_call(rid, "web_research", {
-        "topic": f"{query_base} customer acquisition strategy go-to-market",
-    })
+    strategy = safe_call(
+        rid,
+        "web_research",
+        {
+            "topic": f"{query_base} customer acquisition strategy go-to-market",
+        },
+    )
     if strategy:
         parts.append(f"## 获客策略研究\n{strategy}")
 
-    channels = safe_call(rid, "web_search", {
-        "query": f"{query_base} growth channels marketing strategy case study",
-    })
+    channels = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{query_base} growth channels marketing strategy case study",
+        },
+    )
     if channels:
         parts.append(f"## 增长渠道\n{channels}")
 
-    competitors = safe_call(rid, "web_search", {
-        "query": f"{query_base} competitor growth strategy how they acquire customers",
-    })
+    competitors = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{query_base} competitor growth strategy how they acquire customers",
+        },
+    )
     if competitors:
         parts.append(f"## 竞品获客方式\n{competitors}")
 
-    community = safe_call(rid, "web_search", {
-        "query": f"{target} community forum where to find {product or 'users'}",
-    })
+    community = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{target} community forum where to find {product or 'users'}",
+        },
+    )
     if community:
         parts.append(f"## 目标客群聚集地\n{community}")
 
-    icp = safe_call(rid, "web_search", {
-        "query": f"{query_base} ideal customer profile ICP decision maker buyer persona",
-    })
+    icp = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{query_base} ideal customer profile ICP decision maker buyer persona",
+        },
+    )
     if icp:
         parts.append(f"## ICP 参考\n{icp}")
 
-    economics = safe_call(rid, "web_search", {
-        "query": f"{product or target} CAC LTV unit economics SaaS benchmark",
-    })
+    economics = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{product or target} CAC LTV unit economics SaaS benchmark",
+        },
+    )
     if economics:
         parts.append(f"## 单元经济基准\n{economics}")
 
@@ -223,9 +287,7 @@ def acquisition_research(inputs: dict, context: dict) -> str:
         return f"未能获取到关于 {target} 的拓客数据。"
 
     collected = "\n\n".join(parts)
-    prompt = (
-        f"目标客群: {target}\n产品: {product or '未指定'}\n目标市场: {market or '未指定'}\n\n{collected}"
-    )
+    prompt = f"目标客群: {target}\n产品: {product or '未指定'}\n目标市场: {market or '未指定'}\n\n{collected}"
     result = llm_generate(prompt, _ACQUISITION_SYSTEM)
 
     if inputs.get("save") and result:
@@ -235,23 +297,31 @@ def acquisition_research(inputs: dict, context: dict) -> str:
     return result
 
 
-register(ToolDef(
-    name="acquisition_research",
-    description="拓客策略研究（渠道+打法+冷启动）",
-    identity="",
-    category="research",
-    label="获客研究",
-    claude_schema=_schema(
-        "acquisition_research",
-        "Research customer acquisition strategies. Analyzes competitor growth tactics, "
-        "maps channels by ROI, and designs cold-start playbooks.",
-        {
-            "target": {"type": "string", "description": "Target customer profile (e.g. 'B2B SaaS founders')"},
-            "product": {"type": "string", "description": "Your product or service"},
-            "market": {"type": "string", "description": "Target market region"},
-            "save": {"type": "boolean", "description": "Save result as a Lark document (default false)"},
-        },
-        ["target"],
-    ),
-    python_func=acquisition_research,
-))
+register(
+    ToolDef(
+        name="acquisition_research",
+        description="拓客策略研究（渠道+打法+冷启动）",
+        identity="",
+        category="research",
+        label="获客研究",
+        claude_schema=_schema(
+            "acquisition_research",
+            "Research customer acquisition strategies. Analyzes competitor growth tactics, "
+            "maps channels by ROI, and designs cold-start playbooks.",
+            {
+                "target": {
+                    "type": "string",
+                    "description": "Target customer profile (e.g. 'B2B SaaS founders')",
+                },
+                "product": {"type": "string", "description": "Your product or service"},
+                "market": {"type": "string", "description": "Target market region"},
+                "save": {
+                    "type": "boolean",
+                    "description": "Save result as a Lark document (default false)",
+                },
+            },
+            ["target"],
+        ),
+        python_func=acquisition_research,
+    )
+)

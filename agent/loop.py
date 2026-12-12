@@ -8,22 +8,28 @@ import llm
 import logger
 import memory
 import workflows
-from hooks import HookContext
-from tools import get_tool_definitions, AUDIT_TOOLS
-
 from agent import history as hist
-from agent.gate import RoundType, classify_round, build_plan_first_block_results
-from agent.planner import PlanState, PlanDecision
-from agent.executor import execute_round
 from agent import progress as prog
+from agent.executor import execute_round
+from agent.gate import RoundType, build_plan_first_block_results, classify_round
+from agent.planner import PlanDecision, PlanState
+from hooks import HookContext
+from tools import AUDIT_TOOLS, get_tool_definitions
 
 
 class _CancelledError(Exception):
     """Raised when a cancel_event is set mid-loop."""
 
 
-def run(request_id: str, chat_id: str, user_message: str, sender_id: str = "",
-        on_progress=None, on_plan=None, cancel_event=None) -> str:
+def run(
+    request_id: str,
+    chat_id: str,
+    user_message: str,
+    sender_id: str = "",
+    on_progress=None,
+    on_plan=None,
+    cancel_event=None,
+) -> str:
     hooks.fire("on_message_in", HookContext(request_id=request_id, chat_id=chat_id))
 
     rotated = memory.check_session_boundary()
@@ -37,8 +43,17 @@ def run(request_id: str, chat_id: str, user_message: str, sender_id: str = "",
     memory.persist_message(session_id, "user", user_message)
 
     try:
-        return _agent_loop(request_id, chat_id, sender_id, session_id, user_message,
-                           messages, on_progress, on_plan, cancel_event)
+        return _agent_loop(
+            request_id,
+            chat_id,
+            sender_id,
+            session_id,
+            user_message,
+            messages,
+            on_progress,
+            on_plan,
+            cancel_event,
+        )
     except _CancelledError:
         return ""
     except Exception as e:
@@ -48,8 +63,17 @@ def run(request_id: str, chat_id: str, user_message: str, sender_id: str = "",
         hist.clear(chat_id)
         messages = [{"role": "user", "content": user_message}]
         try:
-            return _agent_loop(request_id, chat_id, sender_id, session_id, user_message,
-                               messages, on_progress, on_plan, cancel_event)
+            return _agent_loop(
+                request_id,
+                chat_id,
+                sender_id,
+                session_id,
+                user_message,
+                messages,
+                on_progress,
+                on_plan,
+                cancel_event,
+            )
         except _CancelledError:
             return ""
         except Exception as e2:
@@ -131,9 +155,7 @@ def _agent_loop(
 
         # --- tool_use: classify and dispatch ---
         elif response.stop_reason == "tool_use":
-            disposition = classify_round(
-                response.tool_calls, plan_state, confirmed_tools, messages
-            )
+            disposition = classify_round(response.tool_calls, plan_state, confirmed_tools, messages)
 
             # === PLAN_FIRST_BLOCK ===
             if disposition == RoundType.PLAN_FIRST_BLOCK:
@@ -144,8 +166,13 @@ def _agent_loop(
             # === PLAN_SUBMIT (submit_plan monopolizes the round) ===
             elif disposition == RoundType.PLAN_SUBMIT:
                 pause_msg = _handle_plan_submit(
-                    client, messages, response.tool_calls, plan_state,
-                    session_id, chat_id, on_plan,
+                    client,
+                    messages,
+                    response.tool_calls,
+                    plan_state,
+                    session_id,
+                    chat_id,
+                    on_plan,
                 )
                 if pause_msg:
                     # Plan needs user confirmation — exit loop
@@ -157,8 +184,16 @@ def _agent_loop(
             # === HITL_PAUSE ===
             elif disposition == RoundType.HITL_PAUSE:
                 pause_msg = _handle_hitl_pause(
-                    client, messages, response.tool_calls, plan_state,
-                    confirmed_tools, fail_counts, session_id, chat_id, sender_id, request_id,
+                    client,
+                    messages,
+                    response.tool_calls,
+                    plan_state,
+                    confirmed_tools,
+                    fail_counts,
+                    session_id,
+                    chat_id,
+                    sender_id,
+                    request_id,
                 )
                 if pause_msg:
                     plan_state.persist(chat_id)
@@ -170,9 +205,16 @@ def _agent_loop(
             # === TOOL_EXEC (normal execution) ===
             else:
                 exec_result = execute_round(
-                    request_id, chat_id, sender_id,
-                    response.tool_calls, confirmed_tools, messages,
-                    fail_counts, plan_state.step_counter, plan_state.total_steps, plan_state.steps,
+                    request_id,
+                    chat_id,
+                    sender_id,
+                    response.tool_calls,
+                    confirmed_tools,
+                    messages,
+                    fail_counts,
+                    plan_state.step_counter,
+                    plan_state.total_steps,
+                    plan_state.steps,
                 )
 
                 # Step counting
@@ -181,27 +223,37 @@ def _agent_loop(
 
                     # Inject system hints
                     prog.maybe_inject_overshoot(
-                        exec_result.tool_use_results, plan_state.step_counter, plan_state.total_steps
+                        exec_result.tool_use_results,
+                        plan_state.step_counter,
+                        plan_state.total_steps,
                     )
                     prog.maybe_inject_reflect(
-                        exec_result.tool_use_results, plan_state.step_counter,
-                        plan_state.total_steps, plan_state.steps,
+                        exec_result.tool_use_results,
+                        plan_state.step_counter,
+                        plan_state.total_steps,
+                        plan_state.steps,
                     )
                     prog.maybe_inject_convergence(exec_result.tool_use_results, round_idx)
 
                     # Notify user of progress
                     prog.notify_progress(
                         plan_state,
-                        exec_result.tool_names, exec_result.tool_inputs,
-                        exec_result.tool_outputs, exec_result.tool_successes,
+                        exec_result.tool_names,
+                        exec_result.tool_inputs,
+                        exec_result.tool_outputs,
+                        exec_result.tool_successes,
                         on_progress,
                     )
 
                 _append_tool_results(client, messages, exec_result.tool_use_results, session_id)
 
     # Max rounds exceeded
-    logger.log_error(request_id, "agent", "MaxRoundsExceeded",
-                     stderr=f"Reached {config.MAX_AGENT_ROUNDS} rounds, step_counter={plan_state.step_counter}")
+    logger.log_error(
+        request_id,
+        "agent",
+        "MaxRoundsExceeded",
+        stderr=f"Reached {config.MAX_AGENT_ROUNDS} rounds, step_counter={plan_state.step_counter}",
+    )
     if collected_text:
         return "\n\n".join(collected_text) + "\n\n⚠️ 处理轮数已达上限，以上是已完成部分的结果。"
     return "处理轮数超限，请简化你的请求。"
@@ -209,9 +261,15 @@ def _agent_loop(
 
 # --- Internal handlers ---
 
+
 def _handle_plan_submit(
-    client, messages: list[dict], tool_calls: list,
-    plan_state: PlanState, session_id: str, chat_id: str, on_plan,
+    client,
+    messages: list[dict],
+    tool_calls: list,
+    plan_state: PlanState,
+    session_id: str,
+    chat_id: str,
+    on_plan,
 ) -> str | None:
     """
     Handle PLAN_SUBMIT round. Returns pause message if confirmation needed, None otherwise.
@@ -226,20 +284,24 @@ def _handle_plan_submit(
                 decision = plan_state.submit(steps, messages)
             else:
                 decision = PlanDecision.AUTO_CONFIRM
-            tool_use_results.append({
-                "type": "tool_result",
-                "tool_use_id": tc.id,
-                "content": "计划已提交，正在判断是否需要用户确认。",
-                "is_error": False,
-            })
+            tool_use_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tc.id,
+                    "content": "计划已提交，正在判断是否需要用户确认。",
+                    "is_error": False,
+                }
+            )
         else:
             # Intercept: submit_plan monopolizes this round
-            tool_use_results.append({
-                "type": "tool_result",
-                "tool_use_id": tc.id,
-                "content": "[系统拦截] 计划提交后需等待确认，本轮不执行其他工具。确认后将从第1步开始。",
-                "is_error": True,
-            })
+            tool_use_results.append(
+                {
+                    "type": "tool_result",
+                    "tool_use_id": tc.id,
+                    "content": "[系统拦截] 计划提交后需等待确认，本轮不执行其他工具。确认后将从第1步开始。",
+                    "is_error": True,
+                }
+            )
 
     # Show plan to user
     if on_plan and plan_state.steps:
@@ -260,7 +322,9 @@ def _handle_plan_submit(
                 tr["content"] = "计划已发送给用户，等待确认中。用户确认前不要执行任何工具。"
         _append_tool_results(client, messages, tool_use_results, session_id)
 
-        confirm_text = "以上计划包含写入操作，确认后开始执行。\n（回复「执行」继续，或告诉我需要调整的地方）"
+        confirm_text = (
+            "以上计划包含写入操作，确认后开始执行。\n（回复「执行」继续，或告诉我需要调整的地方）"
+        )
         messages.append({"role": "assistant", "content": confirm_text})
         memory.persist_message(session_id, "assistant", confirm_text)
 
@@ -269,10 +333,16 @@ def _handle_plan_submit(
 
 
 def _handle_hitl_pause(
-    client, messages: list[dict], tool_calls: list,
-    plan_state: PlanState, confirmed_tools: set[str],
-    fail_counts: dict[str, int], session_id: str,
-    chat_id: str, sender_id: str, request_id: str,
+    client,
+    messages: list[dict],
+    tool_calls: list,
+    plan_state: PlanState,
+    confirmed_tools: set[str],
+    fail_counts: dict[str, int],
+    session_id: str,
+    chat_id: str,
+    sender_id: str,
+    request_id: str,
 ) -> str | None:
     """
     Handle HITL_PAUSE round.
@@ -296,9 +366,16 @@ def _handle_hitl_pause(
     # Execute safe tools first
     if safe_calls:
         exec_result = execute_round(
-            request_id, chat_id, sender_id,
-            safe_calls, confirmed_tools, messages,
-            fail_counts, plan_state.step_counter, plan_state.total_steps, plan_state.steps,
+            request_id,
+            chat_id,
+            sender_id,
+            safe_calls,
+            confirmed_tools,
+            messages,
+            fail_counts,
+            plan_state.step_counter,
+            plan_state.total_steps,
+            plan_state.steps,
         )
         tool_use_results.extend(exec_result.tool_use_results)
 
@@ -306,15 +383,17 @@ def _handle_hitl_pause(
     for tc in hitl_calls:
         op = AUDIT_TOOLS[tc.name]
         desc = describe_tool_action(tc.name, tc.input, op)
-        tool_use_results.append({
-            "type": "tool_result",
-            "tool_use_id": tc.id,
-            "content": (
-                f"[系统拦截-需要确认] 即将执行高危操作: {desc}\n"
-                "已暂停执行，等待用户确认。用户确认后请重新调用此工具。"
-            ),
-            "is_error": True,
-        })
+        tool_use_results.append(
+            {
+                "type": "tool_result",
+                "tool_use_id": tc.id,
+                "content": (
+                    f"[系统拦截-需要确认] 即将执行高危操作: {desc}\n"
+                    "已暂停执行，等待用户确认。用户确认后请重新调用此工具。"
+                ),
+                "is_error": True,
+            }
+        )
         if not hitl_description:
             hitl_description = desc
 
@@ -332,7 +411,9 @@ def _handle_hitl_pause(
     return None
 
 
-def _append_tool_results(client, messages: list[dict], tool_use_results: list[dict], session_id: str):
+def _append_tool_results(
+    client, messages: list[dict], tool_use_results: list[dict], session_id: str
+):
     """Build and append tool results to messages, persist to memory."""
     built = client.build_tool_results(tool_use_results)
     if isinstance(built, list):

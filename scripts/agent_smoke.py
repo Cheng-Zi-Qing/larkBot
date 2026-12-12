@@ -2,17 +2,19 @@
 """Local agent integration test — runs agent.run() directly without Feishu.
 
 Usage:
-    python3 test_agent.py                    # run all test cases
-    python3 test_agent.py "自定义消息"        # run a single custom message
-    python3 test_agent.py --case 2           # run specific case by index
-    python3 test_agent.py --dry              # only test workflow matching, no LLM call
+    make test-agent                          # run all test cases
+    uv run python -m scripts.agent_smoke "自定义消息"        # run a single custom message
+    uv run python -m scripts.agent_smoke --case 2           # run specific case by index
+    make test-dry                               # only test workflow matching, no LLM call
 """
+
 from __future__ import annotations
 
 import sys
 import time
 
 import config
+
 config.validate()
 
 import agent
@@ -27,7 +29,12 @@ TEST_CASES = [
     ("assistant", "今天有什么安排", "daily_briefing", "每日早报（assistant 基本功能）"),
     ("assistant", "帮我整理今天的会议纪要", "meeting_digest", "会议纪要（assistant + 多工具）"),
     ("analyst", "帮我分析一下 AI Agent 市场", "market_analysis", "市场分析（analyst 深度调研）"),
-    ("pm", "帮我做一份竞品分析，对比 Notion AI 和 Cursor", "competitive_analysis", "竞品分析（pm 多步）"),
+    (
+        "pm",
+        "帮我做一份竞品分析，对比 Notion AI 和 Cursor",
+        "competitive_analysis",
+        "竞品分析（pm 多步）",
+    ),
     ("pm", "帮我写一份 PRD，做一个内部知识库搜索工具", "prd", "PRD 生成（pm 复杂任务）"),
     ("ops", "帮我做一个内容策划方案，主题是 AI 编程工具", "content_plan", "内容策划（ops）"),
     ("ops", "我们产品刚上线，帮我设计一个冷启动获客方案", "growth_plan", "增长方案（ops）"),
@@ -39,6 +46,7 @@ TEST_CASES = [
 # ---------------------------------------------------------------------------
 # Callbacks — print to console
 # ---------------------------------------------------------------------------
+
 
 def on_progress(tool_names, tool_inputs, step, total, plan_steps, thought=""):
     prefix = f"[{step}/{total}]" if total > 0 else f"[第{step}步]"
@@ -60,6 +68,7 @@ def on_plan(steps):
 # ---------------------------------------------------------------------------
 # Test runner
 # ---------------------------------------------------------------------------
+
 
 def test_workflow_match_only():
     """Dry run: only test workflow matching logic, no LLM calls."""
@@ -95,7 +104,7 @@ def test_workflow_match_only():
         result = config.detect_persona_routing(msg)
         ok = result == expected
         status = "✓" if ok else "✗"
-        print(f"  {status} \"{msg}\" → {result} (期望: {expected})")
+        print(f'  {status} "{msg}" → {result} (期望: {expected})')
         if ok:
             passed += 1
         else:
@@ -188,7 +197,7 @@ def main():
     print("\n可用测试用例:")
     for i, (persona, msg, wf, desc) in enumerate(TEST_CASES, 1):
         print(f"  {i}. [{persona}] {desc}")
-        print(f"     \"{msg}\"")
+        print(f'     "{msg}"')
 
     print(f"\n输入用例编号运行 (1-{len(TEST_CASES)})，或 'all' 全部运行，'q' 退出:")
     while True:

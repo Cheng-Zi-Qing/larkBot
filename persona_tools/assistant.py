@@ -1,9 +1,9 @@
 """全能管家专属工具: meeting_digest, weekly_report_builder"""
+
 from __future__ import annotations
 
-from tools import ToolDef, register, _schema
-from persona_tools._helpers import safe_call, llm_generate, save_to_doc
-
+from persona_tools._helpers import llm_generate, safe_call, save_to_doc
+from tools import ToolDef, _schema, register
 
 # ---------------------------------------------------------------------------
 # meeting_digest
@@ -42,7 +42,11 @@ def meeting_digest(inputs: dict, context: dict) -> str:
     if agenda:
         parts.append(f"## 日历日程\n{agenda}")
 
-    meetings = safe_call(rid, "search_meetings", {"start": start, "end": end} if start and end else {"start": "", "end": ""})
+    meetings = safe_call(
+        rid,
+        "search_meetings",
+        {"start": start, "end": end} if start and end else {"start": "", "end": ""},
+    )
     if meetings:
         parts.append(f"## 会议记录\n{meetings}")
 
@@ -70,25 +74,36 @@ def meeting_digest(inputs: dict, context: dict) -> str:
     return result
 
 
-register(ToolDef(
-    name="meeting_digest",
-    description="整理会议纪要（决议+待办+负责人）",
-    identity="",
-    category="research",
-    label="会议纪要",
-    claude_schema=_schema(
-        "meeting_digest",
-        "Extract structured meeting minutes from calendar and chat data. "
-        "Returns decisions, action items with owners and deadlines.",
-        {
-            "start": {"type": "string", "description": "Start datetime (ISO 8601), default today"},
-            "end": {"type": "string", "description": "End datetime (ISO 8601), default today"},
-            "chat_id": {"type": "string", "description": "Optional: specific chat to scan for discussion"},
-            "save": {"type": "boolean", "description": "Save result as a Lark document (default false)"},
-        },
-    ),
-    python_func=meeting_digest,
-))
+register(
+    ToolDef(
+        name="meeting_digest",
+        description="整理会议纪要（决议+待办+负责人）",
+        identity="",
+        category="research",
+        label="会议纪要",
+        claude_schema=_schema(
+            "meeting_digest",
+            "Extract structured meeting minutes from calendar and chat data. "
+            "Returns decisions, action items with owners and deadlines.",
+            {
+                "start": {
+                    "type": "string",
+                    "description": "Start datetime (ISO 8601), default today",
+                },
+                "end": {"type": "string", "description": "End datetime (ISO 8601), default today"},
+                "chat_id": {
+                    "type": "string",
+                    "description": "Optional: specific chat to scan for discussion",
+                },
+                "save": {
+                    "type": "boolean",
+                    "description": "Save result as a Lark document (default false)",
+                },
+            },
+        ),
+        python_func=meeting_digest,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
@@ -162,21 +177,29 @@ def weekly_report_builder(inputs: dict, context: dict) -> str:
     return result
 
 
-register(ToolDef(
-    name="weekly_report_builder",
-    description="自动汇总生成周报",
-    identity="",
-    category="research",
-    label="周报生成",
-    claude_schema=_schema(
-        "weekly_report_builder",
-        "Auto-generate a weekly report by collecting calendar, tasks, messages, and past reports. "
-        "Produces a structured report with key achievements, in-progress work, blockers, and next-week plan.",
-        {
-            "period": {"type": "string", "description": "Report period: this_week, last_week, this_month (default this_week)"},
-            "focus": {"type": "string", "description": "Optional focus areas to highlight"},
-            "save": {"type": "boolean", "description": "Save result as a Lark document (default false)"},
-        },
-    ),
-    python_func=weekly_report_builder,
-))
+register(
+    ToolDef(
+        name="weekly_report_builder",
+        description="自动汇总生成周报",
+        identity="",
+        category="research",
+        label="周报生成",
+        claude_schema=_schema(
+            "weekly_report_builder",
+            "Auto-generate a weekly report by collecting calendar, tasks, messages, and past reports. "
+            "Produces a structured report with key achievements, in-progress work, blockers, and next-week plan.",
+            {
+                "period": {
+                    "type": "string",
+                    "description": "Report period: this_week, last_week, this_month (default this_week)",
+                },
+                "focus": {"type": "string", "description": "Optional focus areas to highlight"},
+                "save": {
+                    "type": "boolean",
+                    "description": "Save result as a Lark document (default false)",
+                },
+            },
+        ),
+        python_func=weekly_report_builder,
+    )
+)

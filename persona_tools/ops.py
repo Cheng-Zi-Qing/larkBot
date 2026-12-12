@@ -1,9 +1,9 @@
 """Ops 专属工具: content_research_brief, campaign_tracker"""
+
 from __future__ import annotations
 
-from tools import ToolDef, register, _schema
-from persona_tools._helpers import safe_call, llm_generate, save_to_doc, call_tool
-
+from persona_tools._helpers import call_tool, llm_generate, safe_call, save_to_doc
+from tools import ToolDef, _schema, register
 
 # ---------------------------------------------------------------------------
 # content_research_brief
@@ -46,40 +46,64 @@ def content_research_brief(inputs: dict, context: dict) -> str:
     query_base = " ".join(filter(None, [topic, platforms]))
     parts = []
 
-    trending = safe_call(rid, "web_search", {
-        "query": f"{query_base} trending content popular posts 2025",
-    })
+    trending = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{query_base} trending content popular posts 2025",
+        },
+    )
     if trending:
         parts.append(f"## 热门内容\n{trending}")
 
-    audience = safe_call(rid, "web_search", {
-        "query": f"{topic} audience pain points discussions questions",
-    })
+    audience = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{topic} audience pain points discussions questions",
+        },
+    )
     if audience:
         parts.append(f"## 受众痛点\n{audience}")
 
     if platforms:
-        platform_data = safe_call(rid, "web_search", {
-            "query": f"{topic} {platforms} content strategy best practices",
-        })
+        platform_data = safe_call(
+            rid,
+            "web_search",
+            {
+                "query": f"{topic} {platforms} content strategy best practices",
+            },
+        )
         if platform_data:
             parts.append(f"## 平台策略 ({platforms})\n{platform_data}")
 
-    competitor_content = safe_call(rid, "web_search", {
-        "query": f"{topic} competitor content marketing strategy examples",
-    })
+    competitor_content = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{topic} competitor content marketing strategy examples",
+        },
+    )
     if competitor_content:
         parts.append(f"## 竞品内容\n{competitor_content}")
 
-    seo = safe_call(rid, "web_search", {
-        "query": f"{topic} SEO keywords search volume content opportunities",
-    })
+    seo = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{topic} SEO keywords search volume content opportunities",
+        },
+    )
     if seo:
         parts.append(f"## SEO 关键词\n{seo}")
 
-    formats = safe_call(rid, "web_search", {
-        "query": f"{topic} best content format engagement performance data",
-    })
+    formats = safe_call(
+        rid,
+        "web_search",
+        {
+            "query": f"{topic} best content format engagement performance data",
+        },
+    )
     if formats:
         parts.append(f"## 内容格式效果\n{formats}")
 
@@ -108,26 +132,37 @@ def content_research_brief(inputs: dict, context: dict) -> str:
     return result
 
 
-register(ToolDef(
-    name="content_research_brief",
-    description="生成内容策划 Brief（趋势+受众+竞品）",
-    identity="",
-    category="research",
-    label="内容调研",
-    claude_schema=_schema(
-        "content_research_brief",
-        "Research and generate a content planning brief. Analyzes trending content, "
-        "audience pain points, competitor strategies, and platform best practices.",
-        {
-            "topic": {"type": "string", "description": "Content topic or theme"},
-            "platforms": {"type": "string", "description": "Target platforms: wechat, xiaohongshu, douyin, twitter, linkedin"},
-            "content_type": {"type": "string", "description": "Content format: article, short_video, social_post"},
-            "save": {"type": "boolean", "description": "Save result as a Lark document (default false)"},
-        },
-        ["topic"],
-    ),
-    python_func=content_research_brief,
-))
+register(
+    ToolDef(
+        name="content_research_brief",
+        description="生成内容策划 Brief（趋势+受众+竞品）",
+        identity="",
+        category="research",
+        label="内容调研",
+        claude_schema=_schema(
+            "content_research_brief",
+            "Research and generate a content planning brief. Analyzes trending content, "
+            "audience pain points, competitor strategies, and platform best practices.",
+            {
+                "topic": {"type": "string", "description": "Content topic or theme"},
+                "platforms": {
+                    "type": "string",
+                    "description": "Target platforms: wechat, xiaohongshu, douyin, twitter, linkedin",
+                },
+                "content_type": {
+                    "type": "string",
+                    "description": "Content format: article, short_video, social_post",
+                },
+                "save": {
+                    "type": "boolean",
+                    "description": "Save result as a Lark document (default false)",
+                },
+            },
+            ["topic"],
+        ),
+        python_func=content_research_brief,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
@@ -195,11 +230,15 @@ def _campaign_create(rid: str, campaign: str, inputs: dict) -> str:
     base_token = inputs.get("base_token")
     table_id = inputs.get("table_id")
     if base_token and table_id:
-        write_result = safe_call(rid, "write_table", {
-            "base_token": base_token,
-            "table_id": table_id,
-            "records": result,
-        })
+        write_result = safe_call(
+            rid,
+            "write_table",
+            {
+                "base_token": base_token,
+                "table_id": table_id,
+                "records": result,
+            },
+        )
         if write_result:
             result += f"\n\n---\n已写入多维表格: {write_result}"
 
@@ -212,10 +251,14 @@ def _campaign_report(rid: str, campaign: str, inputs: dict) -> str:
     base_token = inputs.get("base_token")
     table_id = inputs.get("table_id")
     if base_token and table_id:
-        table_data = safe_call(rid, "read_table", {
-            "base_token": base_token,
-            "table_id": table_id,
-        })
+        table_data = safe_call(
+            rid,
+            "read_table",
+            {
+                "base_token": base_token,
+                "table_id": table_id,
+            },
+        )
         if table_data:
             parts.append(f"## 跟踪表数据\n{table_data}")
 
@@ -235,23 +278,34 @@ def _campaign_report(rid: str, campaign: str, inputs: dict) -> str:
     return llm_generate(prompt, _CAMPAIGN_REPORT_SYSTEM)
 
 
-register(ToolDef(
-    name="campaign_tracker",
-    description="活动跟踪与状态报告",
-    identity="",
-    category="research",
-    label="活动追踪",
-    claude_schema=_schema(
-        "campaign_tracker",
-        "Track campaign progress. 'create' extracts tasks from docs/messages into a Bitable. "
-        "'report' generates status report with overdue/at-risk items.",
-        {
-            "campaign": {"type": "string", "description": "Campaign name"},
-            "action": {"type": "string", "description": "Action: create (build tracker) or report (status report). Default report."},
-            "base_token": {"type": "string", "description": "Bitable app token (for reading/writing tracker)"},
-            "table_id": {"type": "string", "description": "Bitable table ID (for reading/writing tracker)"},
-        },
-        ["campaign"],
-    ),
-    python_func=campaign_tracker,
-))
+register(
+    ToolDef(
+        name="campaign_tracker",
+        description="活动跟踪与状态报告",
+        identity="",
+        category="research",
+        label="活动追踪",
+        claude_schema=_schema(
+            "campaign_tracker",
+            "Track campaign progress. 'create' extracts tasks from docs/messages into a Bitable. "
+            "'report' generates status report with overdue/at-risk items.",
+            {
+                "campaign": {"type": "string", "description": "Campaign name"},
+                "action": {
+                    "type": "string",
+                    "description": "Action: create (build tracker) or report (status report). Default report.",
+                },
+                "base_token": {
+                    "type": "string",
+                    "description": "Bitable app token (for reading/writing tracker)",
+                },
+                "table_id": {
+                    "type": "string",
+                    "description": "Bitable table ID (for reading/writing tracker)",
+                },
+            },
+            ["campaign"],
+        ),
+        python_func=campaign_tracker,
+    )
+)

@@ -1,0 +1,150 @@
+[project]
+name = "larkbot"
+version = "0.2.0"
+description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "anthropic>=0.42.0",
+    "openai>=1.30.0",
+    "python-dotenv>=1.0.0",
+    "tavily-python>=0.5.0",
+    "exa-py>=1.0.0",
+    "duckduckgo-search>=6.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "hypothesis>=6.120",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "import-linter>=2.1",
+    "mutmut>=3.2",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["logs", "data", "run"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "N", "B", "UP", "SIM", "C90", "PL", "PT", "RUF", "ERA", "T20", "FIX", "PGH", "S", "TID", "DTZ"]
+preview = true
+explicit-preview-rules = true
+extend-select = ["PLR0917", "PLR1702"]
+ignore = ["PLR0913", "PLR0915"]
+allowed-confusables = ["（", "）", "，", "：", "？", "；", "！", "×"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-positional-args = 3
+max-nested-blocks = 3
+max-branches = 10
+max-args = 7
+max-statements = 40
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.cast".msg = "Casts around the type checker. Build the value through its constructor instead."
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004", "PLR0917"]
+"agent/executor.py" = ["PLR0917", "PLR2004"]
+"agent/gate.py" = ["PLC0415", "PLR0917", "PLR2004"]
+"agent/loop.py" = ["C901", "E501", "F401", "F841", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "SIM108"]
+"agent/progress.py" = ["PLR0917", "SIM103"]
+"bot/__init__.py" = ["PLC0415", "PLW2901", "T201"]
+"bot/callbacks.py" = ["PLR0917"]
+"bot/commands.py" = ["PLR0912"]
+"bot/consumer.py" = ["PLC0415", "PLW1509", "PLW2901", "S607", "SIM105", "T201"]
+"bot/formatter.py" = ["B905", "E501", "N806", "PLC0207", "PLR0911", "PLR0917", "PLR1702", "PLR2004", "PLW2901", "SIM108"]
+"bot/router.py" = ["C901", "E501", "F541", "PLC0415", "PLR0911", "PLR0912", "PLR0917", "PLR1702", "SIM108", "T201"]
+"bot/transport.py" = ["PLR2004", "PLW1510", "S603", "T201"]
+"config.py" = ["E501", "PLC0415", "PLW0603", "T201"]
+"embedding.py" = ["B905", "F401", "PLC0415", "PLW0603"]
+"hooks.py" = ["PLC0206", "T201", "UP035"]
+"hooks_custom/example.py" = ["PLR2004", "T201"]
+"llm.py" = ["C901", "F401", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "PLW0603", "SIM108"]
+"logger.py" = ["F401", "PLR0917"]
+"memory.py" = ["B905", "C901", "E501", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "PLR2004", "PLW0602", "PLW0603", "PLW2901", "RUF059", "S110", "SIM105"]
+"persona_tools/_helpers.py" = ["PLC0415", "PLR0917"]
+"persona_tools/analyst.py" = ["C901", "E501", "PLR0912"]
+"persona_tools/assistant.py" = ["E501"]
+"persona_tools/ops.py" = ["C901", "E501", "F401", "F841", "PLR0912"]
+"persona_tools/pm.py" = ["C901", "E501", "F401", "PLR0912"]
+"personas/__init__.py" = ["UP045"]
+"personas/ops.py" = ["E501"]
+"personas/pm.py" = ["E501"]
+"personas/reviewer.py" = ["E501"]
+"plan_tool.py" = ["E501"]
+"scripts/agent_smoke.py" = ["B007", "C901", "E402", "ERA001", "F541", "PLR0912", "PLR0917", "PLR1702", "PLR2004", "T201"]
+"scripts/init_env.py" = ["C901", "PLC0415", "PLR0912", "PLW1510", "S607", "T201"]
+"scripts/llm_smoke.py" = ["E402", "T201"]
+"tests/unit/bot/test_bot_package.py" = ["E501", "F401", "F841", "N812", "PLC0415", "PT009", "RUF015", "SIM117"]
+"tools.py" = ["E501", "F401", "N806", "PLC0415", "PLR0911", "PLR0917", "PLR2004", "PLW1510", "S603", "UP035"]
+"web_tools.py" = ["B904", "E501", "F401", "PLC0415", "PLR0917", "S310"]
+"workflows/__init__.py" = ["E402", "F401", "UP045"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q --strict-markers"
+
+[tool.coverage.run]
+branch = true
+source = ["."]
+omit = ["tests/*", "scripts/*", ".venv/*"]
+
+[tool.coverage.report]
+skip_empty = true
+fail_under = 29
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+explicit_package_bases = true
+exclude = ["^logs/", "^data/", "^run/", "^\\.venv/"]
+
+[[tool.mypy.overrides]]
+module = [
+    "agent.executor",
+    "agent.gate",
+    "agent.history",
+    "agent.loop",
+    "agent.planner",
+    "agent.progress",
+    "bot",
+    "bot.__main__",
+    "bot.callbacks",
+    "bot.commands",
+    "bot.consumer",
+    "bot.formatter",
+    "bot.router",
+    "bot.transport",
+    "config",
+    "embedding",
+    "hooks_custom.example",
+    "hooks",
+    "llm",
+    "logger",
+    "memory",
+    "persona_tools._helpers",
+    "persona_tools.analyst",
+    "persona_tools.assistant",
+    "persona_tools.ops",
+    "persona_tools.pm",
+    "personas",
+    "scripts.agent_smoke",
+    "scripts.init_env",
+    "scripts.llm_smoke",
+    "tests.unit.bot.test_bot_package",
+    "tools",
+    "web_tools",
+    "workflows",
+]
+ignore_errors = true

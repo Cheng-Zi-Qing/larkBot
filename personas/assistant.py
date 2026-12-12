@@ -1,4 +1,5 @@
 """全能管家 persona definition."""
+
 from __future__ import annotations
 
 from personas.base import PersonaDef

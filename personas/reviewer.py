@@ -1,4 +1,5 @@
 """严苛审稿人 persona definition."""
+
 from __future__ import annotations
 
 from personas.base import PersonaDef
@@ -56,9 +57,16 @@ PERSONA = PersonaDef(
         "反向压力测试",
     ],
     routing_signals=[
-        "审查", "review", "核查", "fact check",
-        "逻辑漏洞", "数据核实", "审稿", "审一下",
-        "这份报告", "帮我挑毛病",
+        "审查",
+        "review",
+        "核查",
+        "fact check",
+        "逻辑漏洞",
+        "数据核实",
+        "审稿",
+        "审一下",
+        "这份报告",
+        "帮我挑毛病",
     ],
     upstream=["analyst", "pm", "ops"],
     downstream=[],

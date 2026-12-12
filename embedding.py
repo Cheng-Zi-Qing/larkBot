@@ -2,6 +2,7 @@
 
 Disabled when EMBEDDING_API_KEY is empty. All functions gracefully return None/[].
 """
+
 from __future__ import annotations
 
 import json
@@ -24,6 +25,7 @@ def _get_session():
     if _session is not None:
         return _session
     import httpx
+
     _session = httpx.Client(timeout=30.0)
     return _session
 
@@ -100,7 +102,9 @@ def cosine_similarity(a: bytes, b: bytes) -> float:
 
 
 def search_by_embedding(
-    query_vec: bytes, candidates: list[tuple[Any, bytes]], top_k: int = 5,
+    query_vec: bytes,
+    candidates: list[tuple[Any, bytes]],
+    top_k: int = 5,
 ) -> list[tuple[Any, float]]:
     """Rank candidates by cosine similarity to query_vec.
 

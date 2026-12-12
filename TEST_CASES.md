@@ -5,7 +5,7 @@
 ```bash
 make install           # 安装依赖
 make test-llm          # 验证 LLM 连通性
-python3 test_agent.py --dry  # 验证模块逻辑（不需要 API）
+uv run python -m scripts.agent_smoke --dry  # 验证模块逻辑（不需要 API）
 ```
 
 ---
@@ -14,16 +14,16 @@ python3 test_agent.py --dry  # 验证模块逻辑（不需要 API）
 
 ```bash
 # 交互模式 — 选择用例或输入自定义消息
-python3 test_agent.py
+uv run python -m scripts.agent_smoke
 
 # 直接运行某个用例
-python3 test_agent.py --case 3    # 市场分析
+uv run python -m scripts.agent_smoke --case 3    # 市场分析
 
 # 自定义消息（使用当前 persona）
-python3 test_agent.py "帮我搜索最近 AI 领域的融资事件"
+uv run python -m scripts.agent_smoke "帮我搜索最近 AI 领域的融资事件"
 
 # 仅测试工作流匹配（秒出结果）
-python3 test_agent.py --dry
+uv run python -m scripts.agent_smoke --dry
 ```
 
 ---

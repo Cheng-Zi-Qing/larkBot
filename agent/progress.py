@@ -26,8 +26,13 @@ def notify_progress(
         return
 
     on_progress(
-        tool_names, tool_inputs, tool_outputs, tool_successes,
-        plan_state.step_counter, plan_state.total_steps, plan_state.steps,
+        tool_names,
+        tool_inputs,
+        tool_outputs,
+        tool_successes,
+        plan_state.step_counter,
+        plan_state.total_steps,
+        plan_state.steps,
     )
 
 
@@ -93,7 +98,7 @@ def _build_reflect_prompt(step_counter: int, total_steps: int, plan_steps: list[
     progress = f"已完成 {step_counter} 步"
     if total_steps > 0:
         progress += f"（计划共 {total_steps} 步）"
-        remaining = [f"  {i+1}. {s}" for i, s in enumerate(plan_steps) if i >= step_counter]
+        remaining = [f"  {i + 1}. {s}" for i, s in enumerate(plan_steps) if i >= step_counter]
         remaining_text = "\n".join(remaining[:3]) if remaining else "（全部完成）"
     else:
         remaining_text = "（无预设计划）"

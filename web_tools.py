@@ -1,4 +1,5 @@
 """Web search tools — 4-tier fallback: Tavily -> Exa -> DuckDuckGo -> Raw Fetch."""
+
 from __future__ import annotations
 
 import re
@@ -8,12 +9,12 @@ import urllib.request
 
 import config
 import logger
-from tools import ToolDef, ToolResult, register, _schema
-
+from tools import ToolDef, ToolResult, _schema, register
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _tavily_available() -> bool:
     return bool(config.TAVILY_API_KEY)
@@ -26,7 +27,9 @@ def _exa_available() -> bool:
 def _log_fallback(tool: str, engine: str, error: Exception, next_engine: str) -> None:
     """Log every fallback event for post-mortem debugging."""
     logger.log_error(
-        "", tool, f"{engine}_fallback",
+        "",
+        tool,
+        f"{engine}_fallback",
         stderr=f"{engine} failed ({type(error).__name__}: {error}), falling back to {next_engine}",
     )
 
@@ -60,6 +63,7 @@ def _validate_results(query: str, formatted: str) -> str | None:
 # ---------------------------------------------------------------------------
 # Search engine implementations
 # ---------------------------------------------------------------------------
+
 
 def _search_tavily(query: str, max_results: int = 5) -> str:
     from tavily import TavilyClient
@@ -147,14 +151,17 @@ def _search_raw_fetch(query: str, max_results: int = 5) -> str:
     """Last resort: fetch Bing search page with urllib, parse HTML for results."""
     encoded = urllib.parse.quote_plus(query)
     url = f"https://www.bing.com/search?q={encoded}&count={max_results}"
-    req = urllib.request.Request(url, headers={
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/120.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-    })
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) "
+                "Chrome/120.0.0.0 Safari/537.36"
+            ),
+            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+        },
+    )
     with urllib.request.urlopen(req, timeout=15) as resp:
         html = resp.read().decode("utf-8", errors="replace")
 
@@ -162,7 +169,7 @@ def _search_raw_fetch(query: str, max_results: int = 5) -> str:
     blocks = re.findall(
         r'<li class="b_algo"[^>]*>.*?'
         r'<a href="([^"]*)"[^>]*>(.*?)</a>.*?'
-        r'<p[^>]*>(.*?)</p>',
+        r"<p[^>]*>(.*?)</p>",
         html,
         re.DOTALL,
     )
@@ -243,14 +250,13 @@ def _run_search_chain(
             _log_fallback(tool_name, name, e, next_name)
 
     # ALL engines exhausted — raise so executor marks success=False
-    raise RuntimeError(
-        f"All search engines failed for query '{query}': {'; '.join(errors)}"
-    )
+    raise RuntimeError(f"All search engines failed for query '{query}': {'; '.join(errors)}")
 
 
 # ---------------------------------------------------------------------------
 # web_search — 4-tier: Tavily -> Exa -> DDG -> RawFetch -> raise
 # ---------------------------------------------------------------------------
+
 
 def web_search(inputs: dict) -> str:
     query = inputs["query"]
@@ -258,23 +264,31 @@ def web_search(inputs: dict) -> str:
     return _run_search_chain("web_search", query, max_results)
 
 
-register(ToolDef(
-    name="web_search",
-    description="搜索互联网信息",
-    identity="",
-    category="research",
-    label="搜索网络",
-    claude_schema=_schema("web_search", "Search the web for current information on any topic", {
-        "query": {"type": "string", "description": "Search query"},
-        "max_results": {"type": "integer", "description": "Number of results (default 5)"},
-    }, ["query"]),
-    python_func=web_search,
-))
+register(
+    ToolDef(
+        name="web_search",
+        description="搜索互联网信息",
+        identity="",
+        category="research",
+        label="搜索网络",
+        claude_schema=_schema(
+            "web_search",
+            "Search the web for current information on any topic",
+            {
+                "query": {"type": "string", "description": "Search query"},
+                "max_results": {"type": "integer", "description": "Number of results (default 5)"},
+            },
+            ["query"],
+        ),
+        python_func=web_search,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
 # web_read — Exa primary, urllib fallback, raise on total failure
 # ---------------------------------------------------------------------------
+
 
 def _read_exa(url: str) -> str:
     from exa_py import Exa
@@ -322,22 +336,30 @@ def web_read(inputs: dict) -> str:
         raise RuntimeError(f"All read methods failed: {'; '.join(errors)}")
 
 
-register(ToolDef(
-    name="web_read",
-    description="读取网页正文内容",
-    identity="",
-    category="research",
-    label="读取网页",
-    claude_schema=_schema("web_read", "Fetch and extract clean text content from a URL", {
-        "url": {"type": "string", "description": "URL to read"},
-    }, ["url"]),
-    python_func=web_read,
-))
+register(
+    ToolDef(
+        name="web_read",
+        description="读取网页正文内容",
+        identity="",
+        category="research",
+        label="读取网页",
+        claude_schema=_schema(
+            "web_read",
+            "Fetch and extract clean text content from a URL",
+            {
+                "url": {"type": "string", "description": "URL to read"},
+            },
+            ["url"],
+        ),
+        python_func=web_read,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
 # web_research — deep research with same 4-tier fallback
 # ---------------------------------------------------------------------------
+
 
 def web_research(inputs: dict) -> str:
     topic = inputs["topic"]
@@ -345,15 +367,25 @@ def web_research(inputs: dict) -> str:
     return _run_search_chain("web_research", topic, max_results, chain=_RESEARCH_CHAIN)
 
 
-register(ToolDef(
-    name="web_research",
-    description="深度研究一个主题（搜索+总结）",
-    identity="",
-    category="research",
-    label="深度调研",
-    claude_schema=_schema("web_research", "Research a topic in depth — searches multiple sources and provides a comprehensive summary", {
-        "topic": {"type": "string", "description": "Topic or question to research"},
-        "max_results": {"type": "integer", "description": "Number of sources to analyze (default 8)"},
-    }, ["topic"]),
-    python_func=web_research,
-))
+register(
+    ToolDef(
+        name="web_research",
+        description="深度研究一个主题（搜索+总结）",
+        identity="",
+        category="research",
+        label="深度调研",
+        claude_schema=_schema(
+            "web_research",
+            "Research a topic in depth — searches multiple sources and provides a comprehensive summary",
+            {
+                "topic": {"type": "string", "description": "Topic or question to research"},
+                "max_results": {
+                    "type": "integer",
+                    "description": "Number of sources to analyze (default 8)",
+                },
+            },
+            ["topic"],
+        ),
+        python_func=web_research,
+    )
+)

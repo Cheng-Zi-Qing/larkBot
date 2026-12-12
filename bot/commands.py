@@ -1,4 +1,5 @@
 """bot/commands.py — 斜杠命令处理。"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from bot.transport import send_reply
 @dataclass
 class ForwardEvent:
     """commands 需要 router 转发的消息"""
+
     chat_id: str
     content: str
     sender_id: str = ""
@@ -36,7 +38,7 @@ def handle(content: str, chat_id: str, request_id: str) -> ForwardEvent | None:
     for prefix, persona_key in _ASSIS_MAP.items():
         if cmd == prefix or cmd.startswith(prefix + " "):
             name = config.set_persona(persona_key)
-            remainder = content.strip()[len(prefix):].strip()
+            remainder = content.strip()[len(prefix) :].strip()
             if remainder:
                 send_reply(chat_id, f"已切换为: {name}")
                 return ForwardEvent(chat_id=chat_id, content=remainder)

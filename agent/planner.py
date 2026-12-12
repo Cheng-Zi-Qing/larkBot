@@ -19,9 +19,28 @@ _confirmed_plans = _persisted_plans
 
 
 _WRITE_KEYWORDS = (
-    "创建", "写入", "新建", "生成", "输出文档", "落文档", "发送", "回复",
-    "编辑", "修改", "更新", "追加", "覆写", "删除", "移动",
-    "create", "write", "send", "edit", "delete", "update", "append",
+    "创建",
+    "写入",
+    "新建",
+    "生成",
+    "输出文档",
+    "落文档",
+    "发送",
+    "回复",
+    "编辑",
+    "修改",
+    "更新",
+    "追加",
+    "覆写",
+    "删除",
+    "移动",
+    "create",
+    "write",
+    "send",
+    "edit",
+    "delete",
+    "update",
+    "append",
 )
 
 _CONFIRM_KEYWORDS = ("执行", "确认", "好的", "可以", "继续", "没问题", "ok", "yes", "go")
@@ -142,7 +161,7 @@ def _user_pre_confirmed(messages: list[dict]) -> bool:
         return False
 
     # Check if any user message after the marker contains a confirm keyword
-    for msg in messages[marker_idx + 1:]:
+    for msg in messages[marker_idx + 1 :]:
         if msg.get("role") != "user":
             continue
         content = msg.get("content", "")

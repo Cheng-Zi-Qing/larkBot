@@ -5,3 +5,10 @@ logs/*.jsonl
 logs/bot.log
 run/
 data/
+.coverage
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+mutants/
+.claude/settings.local.json

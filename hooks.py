@@ -39,23 +39,36 @@ class HookContext:
 
     def with_error(self, error_type: str) -> HookContext:
         ctx = HookContext(
-            request_id=self.request_id, chat_id=self.chat_id, user_id=self.user_id,
-            tool_name=self.tool_name, tool_input=self.tool_input,
-            messages=self.messages, reply_text=self.reply_text,
-            exit_code=self.exit_code, stderr=self.stderr, stdout=self.stdout,
-            duration_ms=self.duration_ms, retry_count=self.retry_count,
-            extra_flags=list(self.extra_flags), extras=dict(self.extras),
+            request_id=self.request_id,
+            chat_id=self.chat_id,
+            user_id=self.user_id,
+            tool_name=self.tool_name,
+            tool_input=self.tool_input,
+            messages=self.messages,
+            reply_text=self.reply_text,
+            exit_code=self.exit_code,
+            stderr=self.stderr,
+            stdout=self.stdout,
+            duration_ms=self.duration_ms,
+            retry_count=self.retry_count,
+            extra_flags=list(self.extra_flags),
+            extras=dict(self.extras),
         )
         ctx.extras["error_type"] = error_type
         return ctx
 
     def with_result(self, proc, duration_ms: float) -> HookContext:
         ctx = HookContext(
-            request_id=self.request_id, chat_id=self.chat_id, user_id=self.user_id,
-            tool_name=self.tool_name, tool_input=self.tool_input,
-            messages=self.messages, reply_text=self.reply_text,
+            request_id=self.request_id,
+            chat_id=self.chat_id,
+            user_id=self.user_id,
+            tool_name=self.tool_name,
+            tool_input=self.tool_input,
+            messages=self.messages,
+            reply_text=self.reply_text,
             retry_count=self.retry_count,
-            extra_flags=list(self.extra_flags), extras=dict(self.extras),
+            extra_flags=list(self.extra_flags),
+            extras=dict(self.extras),
         )
         ctx.exit_code = proc.returncode
         ctx.stderr = proc.stderr or ""
@@ -82,6 +95,7 @@ def hook(point: str, priority: int = 10):
         _registry[point].append((priority, fn.__name__, fn))
         _registry[point].sort(key=lambda t: t[0])
         return fn
+
     return decorator
 
 
@@ -125,20 +139,18 @@ def load_custom_hooks(directory: Path | None = None):
 def reload_custom_hooks():
     for point in _registry:
         _registry[point] = [
-            (p, n, fn) for p, n, fn in _registry[point]
-            if not n.startswith("custom_")
+            (p, n, fn) for p, n, fn in _registry[point] if not n.startswith("custom_")
         ]
     load_custom_hooks()
 
 
 # --- Built-in hooks ---
 
+
 @hook("on_error", priority=0)
 def builtin_permission_error(ctx: HookContext) -> HookResult:
     if ctx.exit_code == 1 and "scope" in ctx.stderr:
-        return HookResult(
-            user_notify=f"需要额外权限: {ctx.stderr[:200]}"
-        )
+        return HookResult(user_notify=f"需要额外权限: {ctx.stderr[:200]}")
     return HookResult()
 
 

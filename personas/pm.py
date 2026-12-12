@@ -1,4 +1,5 @@
 """产品经理 persona definition."""
+
 from __future__ import annotations
 
 from personas.base import PersonaDef
@@ -39,12 +40,23 @@ PERSONA = PersonaDef(
         "客户旅程全链路映射",
     ],
     routing_signals=[
-        "竞品", "竞对", "competitive", "battlecard",
-        "prd", "需求文档", "产品需求",
-        "定价", "pricing", "beachhead",
-        "需求优先级", "rice", "用户故事",
-        "gtm", "go-to-market",
-        "客户分析", "头部客户",
+        "竞品",
+        "竞对",
+        "competitive",
+        "battlecard",
+        "prd",
+        "需求文档",
+        "产品需求",
+        "定价",
+        "pricing",
+        "beachhead",
+        "需求优先级",
+        "rice",
+        "用户故事",
+        "gtm",
+        "go-to-market",
+        "客户分析",
+        "头部客户",
     ],
     upstream=["analyst"],
     downstream=["ops"],

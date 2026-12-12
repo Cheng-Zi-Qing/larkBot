@@ -23,8 +23,9 @@ def _retry_on_rate_limit(func):
                     raise
                 if attempt == _MAX_RETRIES - 1:
                     raise
-                delay = _BASE_DELAY * (2 ** attempt)
+                delay = _BASE_DELAY * (2**attempt)
                 time.sleep(delay)
+
     return wrapper
 
 
@@ -50,14 +51,16 @@ def _anthropic_tools(tools: list[dict]) -> list[dict]:
 def _openai_tools(tools: list[dict]) -> list[dict]:
     out = []
     for t in tools:
-        out.append({
-            "type": "function",
-            "function": {
-                "name": t["name"],
-                "description": t.get("description", ""),
-                "parameters": t.get("input_schema", {"type": "object", "properties": {}}),
-            },
-        })
+        out.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": t["name"],
+                    "description": t.get("description", ""),
+                    "parameters": t.get("input_schema", {"type": "object", "properties": {}}),
+                },
+            }
+        )
     return out
 
 
@@ -70,11 +73,13 @@ def _openai_messages(messages: list[dict], system: str) -> list[dict]:
         if role == "user" and isinstance(content, list):
             for item in content:
                 if isinstance(item, dict) and item.get("type") == "tool_result":
-                    out.append({
-                        "role": "tool",
-                        "tool_call_id": item["tool_use_id"],
-                        "content": item.get("content", ""),
-                    })
+                    out.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": item["tool_use_id"],
+                            "content": item.get("content", ""),
+                        }
+                    )
         elif role == "assistant" and isinstance(content, list):
             text_parts = []
             tool_calls = []
@@ -82,14 +87,16 @@ def _openai_messages(messages: list[dict], system: str) -> list[dict]:
                 if hasattr(block, "text"):
                     text_parts.append(block.text)
                 elif hasattr(block, "type") and block.type == "tool_use":
-                    tool_calls.append({
-                        "id": block.id,
-                        "type": "function",
-                        "function": {
-                            "name": block.name,
-                            "arguments": json.dumps(block.input),
-                        },
-                    })
+                    tool_calls.append(
+                        {
+                            "id": block.id,
+                            "type": "function",
+                            "function": {
+                                "name": block.name,
+                                "arguments": json.dumps(block.input),
+                            },
+                        }
+                    )
             m: dict[str, Any] = {"role": "assistant"}
             if text_parts:
                 m["content"] = "\n".join(text_parts)
@@ -106,11 +113,13 @@ def _openai_messages(messages: list[dict], system: str) -> list[dict]:
                 m2["tool_calls"] = msg["tool_calls"]
             out.append(m2)
         elif role == "tool" and msg.get("tool_call_id"):
-            out.append({
-                "role": "tool",
-                "tool_call_id": msg["tool_call_id"],
-                "content": content or "",
-            })
+            out.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": msg["tool_call_id"],
+                    "content": content or "",
+                }
+            )
         else:
             out.append({"role": role, "content": content})
 
@@ -123,6 +132,7 @@ _LLM_TIMEOUT = httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0)
 class AnthropicClient:
     def __init__(self):
         import anthropic
+
         kwargs: dict[str, Any] = {
             "api_key": config.ANTHROPIC_API_KEY,
             "timeout": _LLM_TIMEOUT,
@@ -154,11 +164,13 @@ class AnthropicClient:
             if hasattr(block, "text"):
                 text = block.text
             elif block.type == "tool_use":
-                tool_calls.append(ToolCall(
-                    id=block.id,
-                    name=block.name,
-                    input=block.input,
-                ))
+                tool_calls.append(
+                    ToolCall(
+                        id=block.id,
+                        name=block.name,
+                        input=block.input,
+                    )
+                )
 
         stop = "tool_use" if response.stop_reason == "tool_use" else "end_turn"
         return LLMResponse(text=text, tool_calls=tool_calls, stop_reason=stop, raw=response)
@@ -173,6 +185,7 @@ class AnthropicClient:
 class OpenAIClient:
     def __init__(self):
         from openai import OpenAI
+
         kwargs: dict[str, Any] = {
             "api_key": config.OPENAI_API_KEY,
             "timeout": _LLM_TIMEOUT,
@@ -213,11 +226,13 @@ class OpenAIClient:
                     args = json.loads(tc.function.arguments)
                 except json.JSONDecodeError:
                     args = {}
-                tool_calls.append(ToolCall(
-                    id=tc.id,
-                    name=tc.function.name,
-                    input=args,
-                ))
+                tool_calls.append(
+                    ToolCall(
+                        id=tc.id,
+                        name=tc.function.name,
+                        input=args,
+                    )
+                )
 
         stop = "tool_use" if tool_calls else "end_turn"
         return LLMResponse(text=text, tool_calls=tool_calls, stop_reason=stop, raw=response)
@@ -225,11 +240,13 @@ class OpenAIClient:
     def build_tool_results(self, tool_use_results: list[dict]) -> list[dict]:
         out = []
         for r in tool_use_results:
-            out.append({
-                "role": "tool",
-                "tool_call_id": r["tool_use_id"],
-                "content": r.get("content", ""),
-            })
+            out.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": r["tool_use_id"],
+                    "content": r.get("content", ""),
+                }
+            )
         return out
 
     def build_assistant_message(self, response: LLMResponse) -> dict:

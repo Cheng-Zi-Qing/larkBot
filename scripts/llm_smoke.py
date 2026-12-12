@@ -5,6 +5,7 @@ import sys
 import time
 
 import config
+
 config.validate()
 
 import llm

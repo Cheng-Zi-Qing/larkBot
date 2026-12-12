@@ -6,7 +6,7 @@ import shutil
 import sqlite3
 import threading
 import time
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +14,7 @@ import config
 import embedding
 import llm
 import logger
-from tools import ToolDef, register, _schema
+from tools import ToolDef, _schema, register
 
 _TZ = timezone(timedelta(hours=8))
 _SESSION_TIMEOUT = config.SESSION_TIMEOUT_HOURS * 3600
@@ -22,17 +22,30 @@ _SESSION_TIMEOUT = config.SESSION_TIMEOUT_HOURS * 3600
 # --- Tool → Base Tag mapping ---
 
 TOOL_TAG_MAP = {
-    "get_agenda": "calendar", "create_event": "calendar", "check_freebusy": "calendar",
-    "create_doc": "docs", "read_doc": "docs", "search_docs": "docs",
-    "send_message": "messaging", "reply_message": "messaging",
-    "search_messages": "messaging", "get_chat_history": "messaging", "search_chats": "messaging",
-    "read_table": "bitable", "write_table": "bitable", "query_table": "bitable",
+    "get_agenda": "calendar",
+    "create_event": "calendar",
+    "check_freebusy": "calendar",
+    "create_doc": "docs",
+    "read_doc": "docs",
+    "search_docs": "docs",
+    "send_message": "messaging",
+    "reply_message": "messaging",
+    "search_messages": "messaging",
+    "get_chat_history": "messaging",
+    "search_chats": "messaging",
+    "read_table": "bitable",
+    "write_table": "bitable",
+    "query_table": "bitable",
     "read_sheet": "bitable",
-    "get_my_tasks": "tasks", "create_task": "tasks", "search_tasks": "tasks",
+    "get_my_tasks": "tasks",
+    "create_task": "tasks",
+    "search_tasks": "tasks",
     "search_mail": "mail",
     "search_user": "contacts",
     "search_meetings": "meeting",
-    "web_search": "web_search", "web_read": "web_search", "web_research": "web_search",
+    "web_search": "web_search",
+    "web_read": "web_search",
+    "web_research": "web_search",
 }
 
 # --- Database ---
@@ -158,8 +171,12 @@ def _rebuild_db():
     if db_path.exists():
         backup = db_path.with_suffix(f".corrupt.{int(time.time())}.db")
         shutil.move(str(db_path), str(backup))
-        logger.log_error("memory", "db_rebuild", "DatabaseCorrupt",
-                         stderr=f"Backed up corrupt DB to {backup.name}")
+        logger.log_error(
+            "memory",
+            "db_rebuild",
+            "DatabaseCorrupt",
+            stderr=f"Backed up corrupt DB to {backup.name}",
+        )
     for suffix in ("-wal", "-shm"):
         wal = db_path.with_name(db_path.name + suffix)
         if wal.exists():
@@ -273,6 +290,7 @@ def _recover_or_create():
 
 # --- Message persistence ---
 
+
 def _serialize_content(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -339,6 +357,7 @@ def load_session_messages(session_id: str) -> list[dict]:
 
 
 # --- Base tag tracking ---
+
 
 def track_tool_call(tool_name: str):
     tag = TOOL_TAG_MAP.get(tool_name)
@@ -507,7 +526,11 @@ def try_index_document(tool_name: str, tool_input: dict, tool_output: str):
 
 
 def _index_document_async(
-    doc_token: str, doc_type: str, title: str, content: str, session_id: str,
+    doc_token: str,
+    doc_type: str,
+    title: str,
+    content: str,
+    session_id: str,
 ):
     """Index document content into doc_index table with optional embedding."""
     now = int(time.time())
@@ -518,7 +541,9 @@ def _index_document_async(
         try:
             client = _get_summary_client()
             resp = client.chat(
-                messages=[{"role": "user", "content": _DOC_SUMMARY_PROMPT.format(content=content[:3000])}],
+                messages=[
+                    {"role": "user", "content": _DOC_SUMMARY_PROMPT.format(content=content[:3000])}
+                ],
                 system="你是一个文档摘要助手。只输出摘要文本，不要输出其他内容。",
                 tools=[],
                 model=config.LLM_SUMMARY_MODEL,
@@ -631,9 +656,7 @@ def _compress_history(messages: list[dict]) -> str:
                         args = json.loads(func.get("arguments", "{}"))
                     except json.JSONDecodeError:
                         args = {}
-                    brief = ", ".join(
-                        f"{k}={str(v)[:50]}" for k, v in list(args.items())[:3]
-                    )
+                    brief = ", ".join(f"{k}={str(v)[:50]}" for k, v in list(args.items())[:3])
                     parts.append(f"[调用工具 {name}({brief})]")
             continue
 
@@ -662,7 +685,12 @@ def _close_session(session_id: str):
             db = _get_db()
             db.execute(
                 "UPDATE sessions SET end_time = ?, summary = ?, base_tags = ? WHERE session_id = ?",
-                (now, "短对话", json.dumps(sorted(base_tags_snapshot), ensure_ascii=False), session_id),
+                (
+                    now,
+                    "短对话",
+                    json.dumps(sorted(base_tags_snapshot), ensure_ascii=False),
+                    session_id,
+                ),
             )
             db.commit()
         return
@@ -673,7 +701,12 @@ def _close_session(session_id: str):
             db = _get_db()
             db.execute(
                 "UPDATE sessions SET end_time = ?, summary = ?, base_tags = ? WHERE session_id = ?",
-                (now, "空对话", json.dumps(sorted(base_tags_snapshot), ensure_ascii=False), session_id),
+                (
+                    now,
+                    "空对话",
+                    json.dumps(sorted(base_tags_snapshot), ensure_ascii=False),
+                    session_id,
+                ),
             )
             db.commit()
         return
@@ -696,8 +729,9 @@ def _get_summary_client():
     is_anthropic_model = model.startswith("claude")
     if config.LLM_PROVIDER == "anthropic" and not is_anthropic_model:
         _summary_client = llm.OpenAIClient.__new__(llm.OpenAIClient)
-        from openai import OpenAI
         import httpx as _httpx
+        from openai import OpenAI
+
         kwargs: dict = {
             "api_key": config.ANTHROPIC_API_KEY,
             "timeout": _httpx.Timeout(connect=10.0, read=60.0, write=30.0, pool=10.0),
@@ -756,11 +790,27 @@ def _run_summarization(compressed: str, session_id: str, now: int, base_tags: se
 
     summary = parsed.get("summary", "")[:500]
     tags = parsed.get("tags", {})
-    people = ", ".join(tags.get("people", [])) if isinstance(tags.get("people"), list) else str(tags.get("people", ""))
+    people = (
+        ", ".join(tags.get("people", []))
+        if isinstance(tags.get("people"), list)
+        else str(tags.get("people", ""))
+    )
     topic = str(tags.get("topic", ""))
-    action = ", ".join(tags.get("action", [])) if isinstance(tags.get("action"), list) else str(tags.get("action", ""))
-    entity = ", ".join(tags.get("entity", [])) if isinstance(tags.get("entity"), list) else str(tags.get("entity", ""))
-    extra = ", ".join(tags.get("extra", [])) if isinstance(tags.get("extra"), list) else str(tags.get("extra", ""))
+    action = (
+        ", ".join(tags.get("action", []))
+        if isinstance(tags.get("action"), list)
+        else str(tags.get("action", ""))
+    )
+    entity = (
+        ", ".join(tags.get("entity", []))
+        if isinstance(tags.get("entity"), list)
+        else str(tags.get("entity", ""))
+    )
+    extra = (
+        ", ".join(tags.get("extra", []))
+        if isinstance(tags.get("extra"), list)
+        else str(tags.get("extra", ""))
+    )
 
     try:
         with _db_lock:
@@ -846,8 +896,10 @@ def search_doc_index(query_text: str, top_k: int = 3) -> list[dict]:
             for doc_token, doc_type, title, summary, updated_at in fts_rows:
                 fts_ids.append(doc_token)
                 doc_map[doc_token] = {
-                    "doc_token": doc_token, "doc_type": doc_type,
-                    "title": title or "", "summary": summary or "",
+                    "doc_token": doc_token,
+                    "doc_type": doc_type,
+                    "title": title or "",
+                    "summary": summary or "",
                     "updated_at": updated_at,
                 }
     except sqlite3.DatabaseError:
@@ -879,8 +931,10 @@ def search_doc_index(query_text: str, top_k: int = 3) -> list[dict]:
                             ).fetchone()
                         if row:
                             doc_map[dt] = {
-                                "doc_token": row[0], "doc_type": row[1],
-                                "title": row[2] or "", "summary": row[3] or "",
+                                "doc_token": row[0],
+                                "doc_type": row[1],
+                                "title": row[2] or "",
+                                "summary": row[3] or "",
                                 "updated_at": row[4],
                             }
             except sqlite3.DatabaseError:
@@ -1075,7 +1129,7 @@ def _recall_search(inputs: dict) -> str:
                 tag_parts.append(f"主题: {topic}")
             if tag_parts:
                 results_parts.append(f"   标签: {' | '.join(tag_parts)}\n")
-            results_parts.append(f"   → 调用 recall_memory(session_id=\"{sid}\") 查看完整对话\n\n")
+            results_parts.append(f'   → 调用 recall_memory(session_id="{sid}") 查看完整对话\n\n')
 
     # Search facts
     if keyword or any(inputs.get(f) for f in ("topic", "people", "entity")):
@@ -1138,33 +1192,35 @@ def _fmt_time(ts: int | None) -> str:
 
 # --- Register tool ---
 
-register(ToolDef(
-    name="recall_memory",
-    description="搜索历史对话记忆",
-    identity="",
-    category="research",
-    label="回忆记忆",
-    claude_schema=_schema(
-        "recall_memory",
-        "搜索历史对话记忆。当用户提到过去的对话、之前做过的事、或需要历史上下文时调用。"
-        "可以按主题、人名、动作、实体、关键词和时间范围搜索。"
-        "也可以传 session_id 展开某个 session 的完整对话记录。",
-        {
-            "session_id": {
-                "type": "string",
-                "description": "展开某个 session 的完整对话记录。传了则忽略其他参数。",
+register(
+    ToolDef(
+        name="recall_memory",
+        description="搜索历史对话记忆",
+        identity="",
+        category="research",
+        label="回忆记忆",
+        claude_schema=_schema(
+            "recall_memory",
+            "搜索历史对话记忆。当用户提到过去的对话、之前做过的事、或需要历史上下文时调用。"
+            "可以按主题、人名、动作、实体、关键词和时间范围搜索。"
+            "也可以传 session_id 展开某个 session 的完整对话记录。",
+            {
+                "session_id": {
+                    "type": "string",
+                    "description": "展开某个 session 的完整对话记录。传了则忽略其他参数。",
+                },
+                "topic": {"type": "string", "description": "主题关键词"},
+                "people": {"type": "string", "description": "相关人名"},
+                "action": {"type": "string", "description": "动作类型"},
+                "entity": {"type": "string", "description": "实体名称"},
+                "keyword": {"type": "string", "description": "全文搜索关键词"},
+                "time_range": {
+                    "type": "string",
+                    "enum": ["1d", "3d", "7d", "30d", "all"],
+                    "description": "时间范围，默认 all",
+                },
             },
-            "topic": {"type": "string", "description": "主题关键词"},
-            "people": {"type": "string", "description": "相关人名"},
-            "action": {"type": "string", "description": "动作类型"},
-            "entity": {"type": "string", "description": "实体名称"},
-            "keyword": {"type": "string", "description": "全文搜索关键词"},
-            "time_range": {
-                "type": "string",
-                "enum": ["1d", "3d", "7d", "30d", "all"],
-                "description": "时间范围，默认 all",
-            },
-        },
-    ),
-    python_func=recall_memory,
-))
+        ),
+        python_func=recall_memory,
+    )
+)
