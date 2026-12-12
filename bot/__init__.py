@@ -16,16 +16,19 @@ import plan_tool  # noqa: F401
 def main():
     """Bot 入口：启动 event consumer + 主循环。"""
     import json
+    import os
 
     import config
     import hooks
     import logger
     from bot.consumer import shutdown_consumer, start_event_consumer
+    from bot.jobs_runtime import start_jobs_runtime
     from bot.router import _executor, shutdown
     from bot.router import handle_message as _handle
 
     config.validate()
     hooks.load_custom_hooks()
+    jobs_runtime = start_jobs_runtime(os.environ)
     proc = start_event_consumer()
     print("[BOT] Listening for messages...", file=sys.stderr)
 
@@ -44,6 +47,7 @@ def main():
     finally:
         shutdown()
         shutdown_consumer(proc)
+        jobs_runtime.shutdown()
 
 
 if __name__ == "__main__":

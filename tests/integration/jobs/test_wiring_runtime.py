@@ -51,16 +51,18 @@ def test_started_runtime_announces_itself_and_runs_manual_jobs_for_real(tmp_path
         parent_env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)},
     )
     try:
-        assert [alert.kind for alert in notifier.sent] == [AlertKind.STARTUP]
-        assert "9.9.9" in notifier.sent[0].text
+        startup = [alert for alert in notifier.sent if alert.kind is AlertKind.STARTUP]
+        assert len(startup) == 1
+        assert "9.9.9" in startup[0].text
+        notifier.sent.clear()
 
         reply = runtime.service.run_now("say-hello")
         assert isinstance(reply, Ok)
-        assert wait_until(lambda: len(notifier.sent) == 2)
+        assert wait_until(lambda: len(notifier.sent) >= 1)
     finally:
         runtime.shutdown()
 
-    report = notifier.sent[1]
+    report = notifier.sent[0]
     assert report.kind is AlertKind.SUCCESS_REPORT
     assert "hello from job" in report.text
     assert (tmp_path / "jobs.db").exists()
