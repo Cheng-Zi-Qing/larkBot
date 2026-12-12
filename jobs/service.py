@@ -56,6 +56,10 @@ INTERRUPTED_ON_REBOOT = "larkBot 重启时中断（机器已重启）"
 HEARTBEAT_INTERVAL = timedelta(minutes=1)
 
 
+CLOSING_CODE = "jobs.closing"
+CLOSING_MESSAGE = "larkBot 正在退出"
+
+
 class JobsService:
     def __init__(
         self,
@@ -83,6 +87,7 @@ class JobsService:
         self._clock = clock
         self._new_run_id = new_run_id
         self._submit = submit
+        self._closing = False
         self._lock = threading.Lock()
         self._claimed: set[str] = set()
         self._active_groups: dict[str, int] = {}
@@ -99,9 +104,13 @@ class JobsService:
         self._state.set(HEARTBEAT_KEY, now.isoformat())
         self._last_beat = now
 
+    def begin_closing(self) -> None:
+        with self._lock:
+            self._closing = True
+
     def try_claim(self, job_id: str) -> bool:
         with self._lock:
-            if job_id in self._claimed:
+            if self._closing or job_id in self._claimed:
                 return False
             self._claimed.add(job_id)
             return True
@@ -123,14 +132,16 @@ class JobsService:
         run_id: str | None = None,
         claimed: bool = False,
     ) -> Result[RunRecord]:
-        found = self._find_job(job_id)
-        if isinstance(found, Err):
+        if self._closing:
             if claimed:
                 self.release(job_id)
-            return found
+            return Err(CLOSING_CODE, CLOSING_MESSAGE)
         if not claimed and not self.try_claim(job_id):
             return Err("jobs.already_running", f"{job_id} 正在运行，跳过")
         try:
+            found = self._find_job(job_id)
+            if isinstance(found, Err):
+                return found
             return Ok(
                 self._run_claimed(
                     found.value,
@@ -139,6 +150,9 @@ class JobsService:
                     scheduled_at=scheduled_at,
                 )
             )
+        except Exception as error:
+            logger.exception("jobs.task_failed job=%s", job_id)
+            return Err("jobs.run_failed", f"{type(error).__name__}: {error}")
         finally:
             self.release(job_id)
 
@@ -298,6 +312,8 @@ class JobsService:
         return self._set_enabled(job_id, enabled=True, done="已恢复")
 
     def run_now(self, job_id: str) -> Result[str]:
+        if self._closing:
+            return Err(CLOSING_CODE, CLOSING_MESSAGE)
         found = self._find_job(job_id)
         if isinstance(found, Err):
             return found
@@ -354,16 +370,39 @@ class JobsService:
         if interrupted:
             self._save_interrupted(run, marker=INTERRUPTED_ON_SHUTDOWN)
             return run
+        try:
+            self._record_and_alert(job, run, trigger=trigger)
+        except Exception as error:
+            logger.exception("jobs.record_failed job=%s run=%s", job.id, run_id)
+            self._report_unrecorded(job, run, error=error, trigger=trigger)
+        return run
+
+    def _record_and_alert(self, job: JobSpec, run: RunRecord, *, trigger: RunTrigger) -> None:
         previous = [
             earlier
             for earlier in self._history.recent(job.id, limit=HISTORY_WINDOW)
-            if earlier.run_id != run_id
+            if earlier.run_id != run.run_id
         ]
         self._history.save(run)
         if run.status is RunStatus.OK:
             self._forget_stall(job.id)
         self._send_all(decide_run_alerts(run, previous=previous, job=_effective_job(job, trigger)))
-        return run
+
+    def _report_unrecorded(
+        self, job: JobSpec, run: RunRecord, *, error: Exception, trigger: RunTrigger
+    ) -> None:
+        crashed = replace(
+            run,
+            status=RunStatus.CRASHED,
+            exit_code=None,
+            output_tail=f"{type(error).__name__}: {error}\n{run.output_tail}"[-OUTPUT_TAIL_BYTES:],
+        )
+        try:
+            self._send_all(
+                decide_run_alerts(crashed, previous=[], job=_effective_job(job, trigger))
+            )
+        except Exception:
+            logger.exception("jobs.report_failed job=%s run=%s", job.id, run.run_id)
 
     def _note_started(
         self,

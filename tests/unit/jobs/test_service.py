@@ -7,7 +7,7 @@ from itertools import count
 
 import pytest
 
-from jobs.model import AlertKind, RunStatus, RunTrigger
+from jobs.model import AlertKind, RunRecord, RunStatus, RunTrigger
 from jobs.service import JobsService
 from jobs.spec import InvalidJobsFile, JobSpec
 from shared.result import Err, Ok
@@ -46,10 +46,14 @@ class Harness:
 
 
 def build_harness(
-    *jobs: JobSpec, now: datetime = T0, timezone: str = "UTC", boot_id: str | None = "boot-1"
+    *jobs: JobSpec,
+    now: datetime = T0,
+    timezone: str = "UTC",
+    boot_id: str | None = "boot-1",
+    history: InMemoryRunHistory | None = None,
 ) -> Harness:
     clock = FakeClock(now)
-    history = InMemoryRunHistory()
+    history = history or InMemoryRunHistory()
     notifier = RecordingNotifier()
     runner = ScriptedCommandRunner(clock)
     state = InMemoryStateStore()
@@ -988,3 +992,55 @@ def test_rows_without_a_leader_start_time_are_never_signalled() -> None:
     harness.service.recover_interrupted()
 
     assert harness.groups.terminated == []
+
+
+class BrokenSaveHistory(InMemoryRunHistory):
+    def save(self, run: RunRecord) -> None:
+        raise OSError("disk full")
+
+
+def test_a_failing_history_never_makes_the_submitted_task_raise(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    harness = build_harness(history=BrokenSaveHistory())
+    harness.service.run_now("job-a")
+
+    harness.run_deferred()
+
+    assert "disk full" in caplog.text
+    assert harness.service.is_running("job-a") is False
+
+
+def test_a_failing_history_still_tells_the_owner_the_run_crashed() -> None:
+    harness = build_harness(history=BrokenSaveHistory())
+
+    harness.service.run_job("job-a", trigger=RunTrigger.SCHEDULE, scheduled_at=T0)
+
+    assert harness.kinds() == [AlertKind.FAILURE]
+
+
+def test_nothing_new_starts_once_the_service_is_closing() -> None:
+    harness = build_harness()
+    harness.service.begin_closing()
+
+    queued = harness.service.run_now("job-a")
+    direct = harness.service.run_job("job-a", trigger=RunTrigger.SCHEDULE, scheduled_at=T0)
+
+    assert isinstance(queued, Err)
+    assert queued.code == "jobs.closing"
+    assert "正在退出" in queued.message
+    assert isinstance(direct, Err)
+    assert direct.code == "jobs.closing"
+    assert harness.service.try_claim("job-a") is False
+    assert harness.runner.calls == []
+
+
+def test_a_claimed_task_that_starts_after_closing_does_not_run() -> None:
+    harness = build_harness()
+    harness.service.run_now("job-a")
+    harness.service.begin_closing()
+
+    harness.run_deferred()
+
+    assert harness.runner.calls == []
+    assert harness.history.runs == []
