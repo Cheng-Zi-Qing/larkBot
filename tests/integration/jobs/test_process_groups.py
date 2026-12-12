@@ -21,7 +21,7 @@ def spawn_in_new_group(program: str, arguments: list[str]) -> int:
 def group_exists(group_id: int) -> bool:
     try:
         os.killpg(group_id, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
         return False
     return True
 
