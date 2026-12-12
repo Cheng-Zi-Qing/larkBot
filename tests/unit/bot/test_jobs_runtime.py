@@ -4,13 +4,17 @@ import os
 import signal
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
 import bot
-from bot import jobs_commands
+import bot.inbox
+import bot.router
+from bot import job_control, jobs_commands
+from bot.card_actions import CardAction
 from bot.jobs_runtime import JobsRuntime, install_sigterm_handler, start_jobs_runtime
 from jobs.model import Alert, AlertKind
 from shared.errors import InvariantError
@@ -155,3 +159,59 @@ def test_jobs_are_stopped_even_when_the_consumer_fails_to_start(
 
     assert jobs_commands.reply_for("/jobs") == "定时任务未启用"
     stop_consumer.assert_not_called()
+
+
+def test_started_runtime_installs_job_control_and_listens_for_buttons(
+    tmp_path: Path, no_real_card_listener: list[Callable[[CardAction], None]]
+) -> None:
+    runtime = start_jobs_runtime(environment(tmp_path), notifier=RecordingNotifier())
+    try:
+        control = job_control.installed()
+        assert control is not None
+        assert no_real_card_listener == [control.handle_action]
+    finally:
+        runtime.shutdown()
+
+    assert job_control.installed() is None
+
+
+def test_shutdown_stops_the_button_listener(tmp_path: Path) -> None:
+    runtime = start_jobs_runtime(environment(tmp_path), notifier=RecordingNotifier())
+    listener = MagicMock()
+
+    replace(runtime, card_listener=listener).shutdown()
+
+    listener.stop.assert_called_once_with()
+
+
+def test_main_hands_each_event_line_to_the_inbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in environment(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    consumer = MagicMock()
+    consumer.stdout = iter(['{"content": "hi"}\n', "\n", "not json\n"])
+    handled: list[dict[str, str]] = []
+    monkeypatch.setattr(bot.inbox, "handle_event", handled.append)
+    monkeypatch.setattr(bot.router, "_executor", InlineExecutor())
+    monkeypatch.setattr(bot.router, "shutdown", lambda: None)
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+
+    with (
+        patch("bot.consumer.start_event_consumer", return_value=consumer),
+        patch("bot.consumer.shutdown_consumer"),
+        patch("bot.jobs_runtime.build_notifier", return_value=RecordingNotifier()),
+        patch("config.validate"),
+        patch("hooks.load_custom_hooks"),
+    ):
+        try:
+            run_main()
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    assert handled == [{"content": "hi"}]
+
+
+class InlineExecutor:
+    def submit(self, function: Callable[[dict[str, str]], None], event: dict[str, str]) -> None:
+        function(event)

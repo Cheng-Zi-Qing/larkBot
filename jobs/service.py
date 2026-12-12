@@ -8,7 +8,9 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from jobs.cards import config_invalid_card
+from jobs.cards import Card, config_invalid_card, format_local, status_label
+from jobs.change import AppliedChange, ChangeKind, JobChange
+from jobs.interactive_cards import job_detail_card, job_list_card, recent_runs_card
 from jobs.model import (
     OUTPUT_TAIL_BYTES,
     Alert,
@@ -33,7 +35,7 @@ from jobs.ports import (
     RunHistory,
     StateStore,
 )
-from jobs.spec import InvalidJobsFile, JobSpec
+from jobs.spec import InvalidJobsFile, JobsFile, JobSpec
 from jobs.views import render_job_detail, render_job_list, render_run_output
 from shared.errors import InvariantError
 from shared.result import Err, Ok, Result
@@ -44,6 +46,7 @@ HISTORY_WINDOW = 500
 JOB_DETAIL_RUNS = 10
 LOGS_REPLY_LINES = 60
 DIGEST_WINDOW = timedelta(hours=24)
+RECENT_RUNS_WINDOW = timedelta(hours=24)
 HEARTBEAT_KEY = "heartbeat_at"
 LAST_DIGEST_DAY_KEY = "last_digest_day"
 STALL_ALERTED_KEY = "stall_alerted"
@@ -284,16 +287,78 @@ class JobsService:
 
     def list_text(self) -> str:
         jobs_file = self._source.current()
-        last_runs = {
-            job.id: runs[0]
-            for job in jobs_file.jobs
-            if (runs := self._history.recent(job.id, limit=1))
-        }
-        with self._lock:
-            running = frozenset(self._claimed)
         return render_job_list(
-            jobs_file, last_runs=last_runs, running_job_ids=running, now=self._clock.now()
+            jobs_file,
+            last_runs=self._last_runs(jobs_file),
+            running_job_ids=self._running_job_ids(),
+            now=self._clock.now(),
         )
+
+    def list_card(self, *, notice: str | None = None) -> Card:
+        jobs_file = self._source.current()
+        return job_list_card(
+            jobs_file,
+            last_runs=self._last_runs(jobs_file),
+            running_job_ids=self._running_job_ids(),
+            now=self._clock.now(),
+            notice=notice,
+        )
+
+    def job(self, job_id: str) -> Result[JobSpec]:
+        return self._find_job(job_id)
+
+    def job_card(self, job_id: str, *, notice: str | None = None) -> Result[Card]:
+        found = self._find_job(job_id)
+        if isinstance(found, Err):
+            return found
+        return Ok(
+            job_detail_card(
+                found.value,
+                runs=self._history.recent(job_id, limit=JOB_DETAIL_RUNS),
+                timezone=self._timezone(),
+                running=self.is_running(job_id),
+                notice=notice,
+            )
+        )
+
+    def recent_runs_card(self) -> Card:
+        return recent_runs_card(
+            self._source.current().jobs,
+            runs=self._recent_runs(),
+            timezone=self._timezone(),
+            window=RECENT_RUNS_WINDOW,
+        )
+
+    def recent_runs_text(self) -> str:
+        runs = sorted(self._recent_runs(), key=lambda run: run.started_at, reverse=True)
+        if not runs:
+            return "最近 1 天没有运行记录"
+        failed = sum(1 for run in runs if run.is_failure)
+        lines = [
+            f"- {format_local(run.started_at, self._timezone())} {run.job_id} "
+            f"{status_label(run.status)}"
+            for run in runs
+        ]
+        return "\n".join([f"最近 1 天运行 {len(runs)} 次，失败 {failed} 次", *lines])
+
+    def apply_change(self, change: JobChange) -> Result[AppliedChange]:
+        found = self._find_job(change.job_id)
+        if isinstance(found, Err):
+            return found
+        name = found.value.name
+        match change.kind:
+            case ChangeKind.DELETE:
+                removed = self._delete(change.job_id)
+                if isinstance(removed, Err):
+                    return removed
+                return Ok(AppliedChange(change, name, f"已删除 {name}", removed.value))
+            case ChangeKind.PAUSE:
+                done = self.pause(change.job_id)
+            case ChangeKind.RESUME:
+                done = self.resume(change.job_id)
+            case ChangeKind.RUN:
+                done = self.run_now(change.job_id)
+        return done if isinstance(done, Err) else Ok(AppliedChange(change, name, done.value))
 
     def job_text(self, job_id: str) -> Result[str]:
         found = self._find_job(job_id)
@@ -526,7 +591,28 @@ class JobsService:
         for job in self._source.current().jobs:
             if job.id == job_id:
                 return Ok(job)
-        return Err("jobs.unknown_job", f"没有这个任务: {job_id}。发送 /jobs 查看任务列表")
+        return Err("jobs.unknown_job", f"没有这个任务: {job_id}")
+
+    def _delete(self, job_id: str) -> Result[str]:
+        removed = self._source.remove(job_id)
+        if isinstance(removed, Ok):
+            self._forget_stall(job_id)
+            self._forget_enabled_since(job_id)
+        return removed
+
+    def _last_runs(self, jobs_file: JobsFile) -> dict[str, RunRecord]:
+        return {
+            job.id: runs[0]
+            for job in jobs_file.jobs
+            if (runs := self._history.recent(job.id, limit=1))
+        }
+
+    def _running_job_ids(self) -> frozenset[str]:
+        with self._lock:
+            return frozenset(self._claimed)
+
+    def _recent_runs(self) -> list[RunRecord]:
+        return self._history.since(self._clock.now() - RECENT_RUNS_WINDOW)
 
     def _set_enabled(self, job_id: str, *, enabled: bool, done: str) -> Result[str]:
         found = self._find_job(job_id)

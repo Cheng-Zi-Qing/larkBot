@@ -1,0 +1,270 @@
+from __future__ import annotations
+
+import shlex
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from typing import Literal
+
+from jobs.cards import (
+    NO_JOBS_TEXT,
+    Card,
+    Template,
+    build_card,
+    code_block,
+    escape_markdown,
+    format_local,
+    hr_element,
+    markdown_element,
+    output_block,
+    red,
+    status_label,
+)
+from jobs.change import (
+    AppliedChange,
+    ChangeKind,
+    Decision,
+    JobChange,
+    View,
+    change_value,
+    decision_value,
+)
+from jobs.model import RunRecord
+from jobs.schedule import CronSchedule, Schedule, next_fire
+from jobs.spec import JobsFile, JobSpec
+
+type ButtonStyle = Literal["default", "primary", "danger"]
+
+MAX_JOBS_IN_LIST = 20
+MAX_RUNS_IN_CARD = 30
+DETAIL_OUTPUT_LINES = 20
+PROPOSAL_MINUTES = 10
+DURATION_UNITS = ((86400, "天"), (3600, "小时"), (60, "分钟"))
+NO_RUNS_TEXT = "还没有运行记录"
+EMPTY_LIST_HINT = "在 data/jobs.yaml 里添加任务后会出现在这里。"
+CONFIRM_HINT = f"点下面的按钮，或直接回复「确认」。{PROPOSAL_MINUTES} 分钟内有效。"
+DELETE_NOTE = "运行记录会保留。删除后会把这个任务的配置发给你，误删时粘回 data/jobs.yaml 即可恢复。"
+RESTORE_HINT = "误删时把下面这段粘回 data/jobs.yaml 的 `jobs:` 下面即可恢复："
+
+
+def job_list_card(
+    jobs_file: JobsFile,
+    *,
+    last_runs: dict[str, RunRecord],
+    running_job_ids: frozenset[str],
+    now: datetime,
+    notice: str | None = None,
+) -> Card:
+    jobs = jobs_file.jobs
+    elements = [markdown_element(notice)] if notice else []
+    if not jobs:
+        elements.append(markdown_element(f"{NO_JOBS_TEXT}。{EMPTY_LIST_HINT}"))
+    for index, job in enumerate(jobs[:MAX_JOBS_IN_LIST]):
+        if index or notice:
+            elements.append(hr_element())
+        running = job.id in running_job_ids
+        elements.append(
+            markdown_element(
+                _job_summary(
+                    job,
+                    timezone=jobs_file.timezone,
+                    last_run=last_runs.get(job.id),
+                    running=running,
+                    now=now,
+                )
+            )
+        )
+        elements.append(_button_row(_job_buttons(job, running=running, view=View.LIST)))
+    if len(jobs) > MAX_JOBS_IN_LIST:
+        elements.append(markdown_element(f"还有 {len(jobs) - MAX_JOBS_IN_LIST} 个任务没有列出"))
+    return build_card(
+        title="定时任务", template="blue", subtitle=f"共 {len(jobs)} 个", elements=elements
+    )
+
+
+def job_detail_card(
+    job: JobSpec,
+    *,
+    runs: Sequence[RunRecord],
+    timezone: str,
+    running: bool,
+    notice: str | None = None,
+) -> Card:
+    elements = [markdown_element(notice)] if notice else []
+    elements += [markdown_element(_job_facts(job)), hr_element(), markdown_element("**最近运行**")]
+    elements.append(markdown_element(_run_lines(runs, timezone) or NO_RUNS_TEXT))
+    if runs:
+        elements.append(markdown_element(output_block(runs[0].output_tail, DETAIL_OUTPUT_LINES)))
+    elements.append(_button_row(_job_buttons(job, running=running, view=View.DETAIL)))
+    return build_card(
+        title=job.name,
+        template="blue" if job.enabled else "grey",
+        subtitle=_state_text(job, running=running),
+        elements=elements,
+    )
+
+
+def recent_runs_card(
+    jobs: Sequence[JobSpec], *, runs: Sequence[RunRecord], timezone: str, window: timedelta
+) -> Card:
+    names = {job.id: job.name for job in jobs}
+    newest = sorted(runs, key=lambda run: run.started_at, reverse=True)[:MAX_RUNS_IN_CARD]
+    lines = [_run_line(run, timezone, name=names.get(run.job_id, run.job_id)) for run in newest]
+    failed = sum(1 for run in runs if run.is_failure)
+    return build_card(
+        title=f"最近 {_describe_duration(window)}的运行",
+        template="red" if failed else "green",
+        subtitle=f"共 {len(runs)} 次，失败 {failed} 次",
+        elements=[markdown_element("\n".join(lines) or NO_RUNS_TEXT)],
+    )
+
+
+def change_confirm_card(change: JobChange, *, job: JobSpec, proposal_id: str) -> Card:
+    deleting = change.kind is ChangeKind.DELETE
+    elements = [markdown_element(_job_facts(job))]
+    if deleting:
+        elements.append(markdown_element(DELETE_NOTE))
+    elements += [
+        markdown_element(CONFIRM_HINT),
+        _button_row(
+            [
+                _button(
+                    f"确认{change.verb}",
+                    decision_value(Decision.CONFIRM, proposal_id),
+                    style="danger" if deleting else "primary",
+                ),
+                _button("取消", decision_value(Decision.CANCEL, proposal_id)),
+            ]
+        ),
+    ]
+    return build_card(
+        title=f"确认{change.verb}：{job.name}？",
+        template="red" if deleting else "orange",
+        elements=elements,
+    )
+
+
+def change_result_card(applied: AppliedChange) -> Card:
+    elements = [markdown_element(escape_markdown(applied.summary))]
+    if applied.removed_yaml is not None:
+        elements += [
+            markdown_element(RESTORE_HINT),
+            markdown_element(code_block(applied.removed_yaml)),
+        ]
+    return build_card(
+        title=f"已{applied.change.verb}：{applied.job_name}", template="green", elements=elements
+    )
+
+
+def change_failed_card(change: JobChange, *, message: str) -> Card:
+    return build_card(
+        title=f"{change.verb}失败：{change.job_id}",
+        template="red",
+        elements=[markdown_element(escape_markdown(message))],
+    )
+
+
+def closed_card(*, title: str, reason: str) -> Card:
+    return build_card(title=title, template="grey", elements=[markdown_element(reason)])
+
+
+def describe_schedule(schedule: Schedule) -> str:
+    if isinstance(schedule, CronSchedule):
+        return f"cron `{schedule.expression}`"
+    return f"每 {_describe_duration(schedule.every)}"
+
+
+def describe_command(job: JobSpec) -> str:
+    return shlex.join(job.command) if job.command is not None else job.shell or ""
+
+
+def _job_summary(
+    job: JobSpec, *, timezone: str, last_run: RunRecord | None, running: bool, now: datetime
+) -> str:
+    upcoming = (
+        format_local(next_fire(job.schedule, after=now, timezone=timezone), timezone)
+        if job.enabled
+        else "-"
+    )
+    last = (
+        f"{_colored_status(last_run)} {format_local(last_run.started_at, timezone)}"
+        if last_run
+        else "-"
+    )
+    return (
+        f"**{escape_markdown(job.name)}** `{job.id}` · {_colored_state(job, running=running)}\n"
+        f"{describe_schedule(job.schedule)} · 下次 {upcoming} · 上次 {last}"
+    )
+
+
+def _job_facts(job: JobSpec) -> str:
+    return (
+        f"**任务** {escape_markdown(job.name)} `{job.id}`\n"
+        f"**计划** {describe_schedule(job.schedule)} · **超时** {_describe_duration(job.timeout)}\n"
+        f"**命令**\n{code_block(describe_command(job))}"
+    )
+
+
+def _job_buttons(job: JobSpec, *, running: bool, view: View) -> list[Card]:
+    toggle = JobChange(ChangeKind.PAUSE if job.enabled else ChangeKind.RESUME, job.id)
+    run = JobChange(ChangeKind.RUN, job.id)
+    delete = JobChange(ChangeKind.DELETE, job.id)
+    buttons = [_button(toggle.verb, change_value(toggle, view=view))]
+    if not running:
+        buttons.append(_button(run.verb, change_value(run, view=view)))
+    buttons.append(_button(delete.verb, change_value(delete, view=view), style="danger"))
+    return buttons
+
+
+def _button(label: str, value: dict[str, str], *, style: ButtonStyle = "default") -> Card:
+    return {
+        "tag": "button",
+        "text": {"tag": "plain_text", "content": label},
+        "type": style,
+        "size": "small",
+        "behaviors": [{"type": "callback", "value": value}],
+    }
+
+
+def _button_row(buttons: list[Card]) -> Card:
+    return {
+        "tag": "column_set",
+        "horizontal_spacing": "8px",
+        "columns": [{"tag": "column", "width": "auto", "elements": [button]} for button in buttons],
+    }
+
+
+def _run_lines(runs: Sequence[RunRecord], timezone: str) -> str:
+    return "\n".join(
+        f"{format_local(run.started_at, timezone)} {_colored_status(run)} "
+        f"{run.duration_seconds:.1f} 秒"
+        for run in runs
+    )
+
+
+def _run_line(run: RunRecord, timezone: str, *, name: str) -> str:
+    return (
+        f"{format_local(run.started_at, timezone)} **{escape_markdown(name)}** "
+        f"{_colored_status(run)} {run.duration_seconds:.1f} 秒"
+    )
+
+
+def _colored_status(run: RunRecord) -> str:
+    label = status_label(run.status)
+    return red(label) if run.is_failure else label
+
+
+def _colored_state(job: JobSpec, *, running: bool) -> str:
+    color: Template = "blue" if running else "green" if job.enabled else "grey"
+    return f"<font color='{color}'>{_state_text(job, running=running)}</font>"
+
+
+def _state_text(job: JobSpec, *, running: bool) -> str:
+    return "运行中" if running else "启用" if job.enabled else "已暂停"
+
+
+def _describe_duration(duration: timedelta) -> str:
+    seconds = int(duration.total_seconds())
+    for unit_seconds, unit in DURATION_UNITS:
+        if seconds and seconds % unit_seconds == 0:
+            return f"{seconds // unit_seconds} {unit}"
+    return f"{seconds} 秒"

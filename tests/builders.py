@@ -35,6 +35,10 @@ def build_job(**overrides: Any) -> JobSpec:
     return replace_job(BASE_JOB, **overrides)
 
 
+def build_shell_job(script: str, **overrides: Any) -> JobSpec:
+    return build_job(**overrides).model_copy(update={"command": None, "shell": script})
+
+
 def replace_job(job: JobSpec, **overrides: Any) -> JobSpec:
     notify_overrides = overrides.pop("notify", None)
     updated = job.model_copy(update=overrides)

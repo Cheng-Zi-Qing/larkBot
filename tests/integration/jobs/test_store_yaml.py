@@ -3,6 +3,9 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pytest
+
+from jobs import store as store_module
 from jobs.store import YamlJobsStore
 from shared.result import Err, Ok
 
@@ -211,3 +214,243 @@ def test_errors_say_whether_a_previous_config_is_still_in_use(tmp_path: Path) ->
     store.current()
 
     assert [getattr(error, "kept_previous", None) for error in errors] == [False, True]
+
+
+THREE_JOBS = """\
+# keep this comment
+timezone: Asia/Shanghai
+jobs:
+  - id: alpha
+    name: Alpha  # trailing note
+    type: command
+    schedule: "0 * * * *"
+    command: ["echo", "hi"]
+
+  # second job
+  - id: beta
+    name: Beta
+    type: command
+    schedule: "every 15m"
+    shell: "echo beta"
+
+  # third job
+  - id: gamma
+    name: Gamma
+    type: command
+    schedule: "every 1h"
+    shell: "echo gamma"
+"""
+
+
+def test_remove_takes_out_only_that_job(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, THREE_JOBS, mtime=1_000_000_000)
+    store, errors = build_store(path)
+
+    removed = store.remove("beta")
+
+    assert isinstance(removed, Ok)
+    assert [job.id for job in store.current().jobs] == ["alpha", "gamma"]
+    text = path.read_text(encoding="utf-8")
+    assert "# keep this comment" in text
+    assert "name: Alpha  # trailing note" in text
+    assert "# third job" in text
+    assert "  - id: gamma\n    name: Gamma\n" in text
+    assert errors == []
+
+
+def test_the_removed_snippet_can_be_pasted_back(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, THREE_JOBS, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    removed = store.remove("beta")
+
+    assert isinstance(removed, Ok)
+    assert removed.value.startswith("  - id: beta\n")
+    restored = path.read_text(encoding="utf-8").rstrip("\n") + "\n" + removed.value
+    write(path, restored, mtime=2_000_000_000)
+    assert sorted(job.id for job in store.current().jobs) == ["alpha", "beta", "gamma"]
+
+
+def test_removing_the_last_job_leaves_a_valid_empty_list(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, errors = build_store(path)
+
+    store.remove("alpha")
+    store.remove("beta")
+
+    assert store.current().jobs == ()
+    assert errors == []
+
+
+def test_removing_an_unknown_job_changes_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    removed = store.remove("nope")
+
+    assert isinstance(removed, Err)
+    assert removed.code == "jobs.unknown_job"
+    assert path.read_text(encoding="utf-8") == VALID
+
+
+def test_removing_from_a_missing_file_is_an_unknown_job(tmp_path: Path) -> None:
+    store, _ = build_store(tmp_path / "jobs.yaml")
+
+    removed = store.remove("alpha")
+
+    assert isinstance(removed, Err)
+    assert removed.code == "jobs.unknown_job"
+
+
+def test_removing_the_last_job_drops_its_own_comment(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, THREE_JOBS, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    store.remove("gamma")
+
+    text = path.read_text(encoding="utf-8")
+    assert "# third job" not in text
+    assert "# second job" in text
+    assert text.endswith('shell: "echo beta"\n')
+
+
+def test_removing_the_first_job_keeps_the_next_jobs_comment(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, THREE_JOBS, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    store.remove("alpha")
+
+    text = path.read_text(encoding="utf-8")
+    assert "# trailing note" not in text
+    assert text.index("# second job") < text.index("- id: beta")
+    assert text.index("# third job") < text.index("- id: gamma")
+
+
+def test_an_end_of_line_comment_stays_with_its_job(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(
+        path,
+        THREE_JOBS.replace('shell: "echo beta"', 'shell: "echo beta"  # beta note'),
+        mtime=1_000_000_000,
+    )
+    store, _ = build_store(path)
+
+    removed = store.remove("beta")
+
+    assert isinstance(removed, Ok)
+    assert "# beta note" in removed.value
+    assert "# third job" not in removed.value
+    text = path.read_text(encoding="utf-8")
+    assert "# beta note" not in text
+    assert text.index("# third job") < text.index("- id: gamma")
+
+
+def test_removing_the_first_job_drops_the_comment_above_it(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(
+        path,
+        THREE_JOBS.replace(
+            "jobs:\n  - id: alpha", "jobs:  # all jobs\n\n  # first job\n  - id: alpha"
+        ),
+        mtime=1_000_000_000,
+    )
+    store, errors = build_store(path)
+
+    store.remove("alpha")
+
+    text = path.read_text(encoding="utf-8")
+    assert "# first job" not in text
+    assert "jobs:  # all jobs\n" in text
+    assert text.index("# second job") < text.index("- id: beta")
+    assert [job.id for job in store.current().jobs] == ["beta", "gamma"]
+    assert errors == []
+
+
+def test_removing_the_only_job_with_a_trailing_comment_keeps_the_file_valid(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID.split("\n  # second job", maxsplit=1)[0] + "\n# tail\n", mtime=1_000_000_000)
+    store, errors = build_store(path)
+
+    removed = store.remove("alpha")
+
+    assert isinstance(removed, Ok)
+    assert store.current().jobs == ()
+    assert errors == []
+
+
+NESTED = """\
+jobs:
+  - id: alpha
+    name: Alpha
+    type: command
+    schedule: "0 * * * *"
+    command:
+      - echo
+      - a   # eol a
+
+  # about beta
+  - id: beta
+    name: Beta
+    type: command
+    schedule: "every 15m"
+    shell: "echo beta"
+    env:
+      X: "1"
+
+  # about gamma
+  - id: gamma
+    name: Gamma
+    type: command
+    schedule: "every 1h"
+    shell: "echo gamma"
+"""
+
+
+def test_a_comment_after_a_nested_value_moves_with_its_job(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, NESTED, mtime=1_000_000_000)
+    store, errors = build_store(path)
+
+    store.remove("beta")
+
+    text = path.read_text(encoding="utf-8")
+    assert "# about beta" not in text
+    assert "# eol a" in text
+    assert text.index("# about gamma") < text.index("- id: gamma")
+    assert [job.id for job in store.current().jobs] == ["alpha", "gamma"]
+    assert errors == []
+
+
+def test_removing_the_last_job_after_a_nested_value_drops_its_comment(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, NESTED.split("\n  # about gamma", maxsplit=1)[0] + "\n", mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    store.remove("beta")
+
+    text = path.read_text(encoding="utf-8")
+    assert "# about beta" not in text
+    assert text.rstrip().endswith("- a   # eol a")
+
+
+def test_a_rewrite_that_would_not_parse_is_not_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, _ = build_store(path)
+    monkeypatch.setattr(store_module, "parse_jobs_file", lambda text: Err("jobs.invalid_yaml", "x"))
+
+    removed = store.remove("alpha")
+
+    assert isinstance(removed, Err)
+    assert removed.code == "jobs.rewrite_invalid"
+    assert path.read_text(encoding="utf-8") == VALID

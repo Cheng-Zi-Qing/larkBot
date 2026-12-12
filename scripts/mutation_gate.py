@@ -11,6 +11,8 @@ MODULES = (
     "jobs/spec.py",
     "jobs/service.py",
     "jobs/cards.py",
+    "jobs/interactive_cards.py",
+    "shared/confirmation.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0

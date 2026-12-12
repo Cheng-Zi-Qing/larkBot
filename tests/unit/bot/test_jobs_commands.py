@@ -89,7 +89,7 @@ def test_unknown_job_gets_the_friendly_message(rig: Rig) -> None:
 
     assert reply is not None
     assert "ghost" in reply
-    assert "/jobs" in reply
+    assert "/jobs" not in reply
 
 
 def test_commands_that_need_an_id_explain_their_usage(rig: Rig) -> None:

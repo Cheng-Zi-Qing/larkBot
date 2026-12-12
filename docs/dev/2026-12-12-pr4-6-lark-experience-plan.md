@@ -39,7 +39,7 @@
 - 按钮的 value 带提议 id，过期或已被替换的提议点了无效，卡片更新成"已过期"。执行后用回调 token 把卡片改成结果状态（"已删除 hello"，按钮消失）
 - 去掉所有提到斜杠命令的文案：`jobs.service._find_job` 的"发送 /jobs 查看"、人设提示词
 - 删除任务：store、端口、service；运行历史保留；结果卡片里附上被删掉的 YAML 片段，误删时粘回去即可恢复
-- 文字确认：同一个会话同一时间只有一条待确认的提议，10 分钟有效；你整条回复是确认词就执行，是取消词就作废，其他内容让提议作废，消息照常交给 agent
+- 文字确认：同一个会话同一时间只有一条待确认的提议，10 分钟有效；删除只认“确认”“确定”，暂停、恢复、立即运行也认“好”“可以”这类词；你整条回复是确认词就执行，是取消词就作废，其他内容让提议作废，消息照常交给 agent
 - `shared/confirmation.py`：`parse_confirmation(text) -> CONFIRM | CANCEL | OTHER`。去掉首尾空白和标点后整条等于确认词（确认、好、好的、是、是的、可以、ok、yes）才算确认；含否定词（别、不、没、先不、不要、取消、算了）一律不算确认。以后 S2 复用
 
 不做（仍在 PR 13）：自然语言新增、修改任务（要生成并展示 shell 命令）、`type: agent` 任务和 `allow_write`。
@@ -65,17 +65,21 @@
 
 ```text
 shared/confirmation.py   parse_confirmation，纯函数（PR 5）
-jobs/cards.py            领域：各类卡片，纯函数（PR 4；PR 5 加按钮和确认卡片）
-jobs/change.py           领域：JobChange(kind, job_id, proposal_id)，ChangeKind = DELETE | PAUSE | RESUME | RUN（PR 5）
-jobs/model.py            Alert 加 card: dict | None（PR 4）
-jobs/notify.py           有 card 时发 interactive 消息（PR 4）
+jobs/cards.py            领域：提醒类卡片和共用的卡片积木，纯函数（PR 4）
+jobs/interactive_cards.py 领域：任务列表、详情、运行记录、确认、结果卡片，带按钮（PR 5）
+jobs/change.py           领域：JobChange、ChangeKind、AppliedChange、按钮 value（PR 5）
+jobs/model.py            Alert 加 card_json（PR 4）
+jobs/notify.py           有卡片时发 interactive 消息（PR 4）
 jobs/ports.py            JobsSource 加 remove(job_id) -> Result[str]（PR 5）
 jobs/store.py            YamlJobsStore.remove，和 set_enabled 共用原子写入（PR 5）
-jobs/service.py          *_card 系列方法返回卡片；delete、describe_change、apply_change（PR 5）
-bot/transport.py         send_reply 走 markdown，加 send_card、update_card（PR 4、5）
-bot/job_changes.py       PendingJobChanges：chat_id → 提议，时钟注入；文字确认和按钮回调都走它（PR 5）
-bot/card_actions.py      解析 card.action.trigger 事件、owner 校验、去重，分派到 job_changes（PR 5）
-bot/consumer.py          再起一个 card.action.trigger 消费进程（PR 5）
+jobs/service.py          list_card、job_card、recent_runs_card/text、job、apply_change（PR 5）
+bot/transport.py         send_reply 走 markdown（PR 4）；send_card、update_card、LarkCardChannel（PR 5）
+bot/job_changes.py       PendingJobChanges：chat_id → 提议，时钟注入（PR 5）
+bot/job_control.py       JobControl：工具、文字确认、按钮回调都走它（PR 5）
+bot/card_actions.py      解析 card.action.trigger 事件，起监听进程（PR 5）
+bot/inbox.py             消息先过这里：有待确认提议且回复是确认/取消词时就地处理，否则交给 router（PR 5）
+bot/app.py               main 从 bot/__init__.py 搬过来，带类型；bot/__init__.py 只剩工具注册顺序（PR 5）
+bot/jobs_runtime.py      组装 JobControl、起按钮监听，退出时先停监听（PR 5）
 job_tools.py             list_jobs、get_job_runs、propose_job_change，都是 read 类（PR 5）
 bot/plan_doc.py          计划文档：找到或新建、追加记录（PR 6）
 ```

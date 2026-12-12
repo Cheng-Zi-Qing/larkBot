@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import signal
 import sys
 import time
@@ -128,7 +129,8 @@ def test_install_registers_the_agent_after_syncing_and_replacing_the_old_one(
     bootout = outcome.calls.index(f"launchctl bootout {DOMAIN}/{LABEL}")
     bootstrap = outcome.calls.index(f"launchctl bootstrap {DOMAIN} {plist}")
     assert sync < bootout < bootstrap
-    assert "/jobs" in outcome.output
+    assert "有哪些定时任务" in outcome.output
+    assert re.search(r"(?<![\w/])/jobs\b", outcome.output) is None
 
 
 def test_install_can_be_repeated(world: DeployWorld) -> None:

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 from typing import Any
 
 import pytest
 
-from bot.transport import send_reply
+from bot.transport import dedup_check, seen, send_card, send_reply, update_card
 
 CHAT = "oc_chat"
 
@@ -101,3 +102,61 @@ def test_a_reply_is_never_read_as_a_file_or_stdin_by_the_cli(text: str) -> None:
     sent = flag_value(cli.calls[0], "--markdown")
     assert not sent.startswith(("@", "-"))
     assert sent.strip("\u200b") == text
+
+
+CARD = {"schema": "2.0", "body": {"elements": [{"tag": "markdown", "content": "你好"}]}}
+
+
+def test_a_card_is_sent_as_an_interactive_message() -> None:
+    cli = ScriptedLarkCli(0)
+
+    sent = send_card(CHAT, CARD, run=cli)
+
+    [argv] = cli.calls
+    assert sent is True
+    assert argv[:5] == ["lark-cli", "im", "+messages-send", "--as", "bot"]
+    assert flag_value(argv, "--chat-id") == CHAT
+    assert flag_value(argv, "--msg-type") == "interactive"
+    assert json.loads(flag_value(argv, "--content")) == CARD
+    assert "你好" in flag_value(argv, "--content")
+
+
+@pytest.mark.parametrize(
+    "cli", [ScriptedLarkCli(1), ScriptedLarkCli(error=subprocess.TimeoutExpired("lark-cli", 15))]
+)
+def test_a_card_that_did_not_go_out_is_reported(
+    cli: ScriptedLarkCli, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING):
+        sent = send_card(CHAT, CARD, run=cli)
+
+    assert sent is False
+    assert "bot.card_send_failed" in caplog.text
+
+
+def test_a_card_is_updated_with_the_callback_token() -> None:
+    cli = ScriptedLarkCli(0)
+
+    updated = update_card("tok-1", CARD, run=cli)
+
+    [argv] = cli.calls
+    assert updated is True
+    assert argv[:4] == ["lark-cli", "api", "POST", "/open-apis/interactive/v1/card/update"]
+    assert flag_value(argv, "--as") == "bot"
+    assert json.loads(flag_value(argv, "--data")) == {"token": "tok-1", "card": CARD}
+
+
+def test_a_failed_card_update_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.WARNING):
+        updated = update_card("tok-1", CARD, run=ScriptedLarkCli(1))
+
+    assert updated is False
+    assert "bot.card_update_failed" in caplog.text
+
+
+def test_seen_peeks_without_recording() -> None:
+    assert seen("om-peek-1") is False
+    assert seen("om-peek-1") is False
+    dedup_check("om-peek-1")
+    assert seen("om-peek-1") is True
+    assert seen("") is False

@@ -27,4 +27,4 @@ launchctl kickstart -k "${LAUNCHD_DOMAIN}/${AGENT_LABEL}" \
 
 sleep "${LARKBOT_LAUNCHD_SETTLE_SECONDS:-2}"
 show_agent_state
-say "下一步：在飞书给 bot 发 /jobs，确认它回复。"
+say "下一步：在飞书问 bot「有哪些定时任务」，确认它回了任务列表卡片。"

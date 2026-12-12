@@ -32,7 +32,7 @@
 | `make test` | 测试和覆盖率 |
 | `make check` | 格式、lint、类型、测试；Stop hook 跑这个 |
 | `make check-fast FILE=<path>` | 刚编辑的文件的格式、lint、类型；编辑后由 hook 调用 |
-| `make mutate` | 变异测试（`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py`），每个模块分数低于 80% 就失败 |
+| `make mutate` | 变异测试（`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py` `jobs/interactive_cards.py` `shared/confirmation.py`），每个模块分数低于 80% 就失败 |
 | `make verify` | CI 跑这个：`make check` 加 `make mutate` |
 | `make test-dry` / `make test-agent` / `make test-llm` | 手动冒烟脚本（`scripts/`），要真实的 `.env`，不进 CI |
 
@@ -59,7 +59,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 新代码（从 `jobs/` 开始）按分层写：
 
-- 领域：纯函数和值对象（`jobs/spec.py`、`jobs/schedule.py`、`jobs/policy.py`、`jobs/cards.py`），不导入 lark-cli、SQLite、LLM SDK
+- 领域：纯函数和值对象（`jobs/spec.py`、`jobs/schedule.py`、`jobs/policy.py`、`jobs/cards.py`、`jobs/interactive_cards.py`、`jobs/change.py`），不导入 lark-cli、SQLite、LLM SDK
 - 业务：`jobs/service.py`，依赖仓储和网关接口
 - 基础设施：SQLite 仓储、lark-cli 网关，实现业务层的接口；测试用内存 fake
 - `jobs/` 的分层由 import-linter 守住，只能向内依赖：
@@ -69,7 +69,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.process_groups  jobs.healthcheck
 业务      jobs.service
 端口      jobs.ports（Protocol）
-领域      jobs.policy  jobs.views  jobs.cards  jobs.spec  jobs.schedule  jobs.model
+领域      jobs.policy  jobs.views  jobs.interactive_cards  jobs.cards  jobs.spec  jobs.schedule  jobs.model  jobs.change
 ```
 
   `jobs` 和 `shared` 不能导入 `bot`、`tools`、`memory`、`llm`、`agent`、`config` 等；领域层不碰 sqlite3、subprocess、asyncio、dotenv。`jobs.spec` 是外部输入的边界，用 ruamel.yaml 解析 YAML，这是计划里"领域只导入 pydantic 和 apscheduler"的一处偏离。APScheduler 3 没有类型标注，`jobs.schedule` 用 `importlib` 加载 `CronTrigger`，不加 mypy 覆盖
@@ -99,6 +99,20 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.custom_tool_conflict` | 自定义模块注册了和已有工具同名的工具；内置工具保持原样，整个模块按失败处理（回滚它注册的全部工具） |
 | `bot.custom_tool_invalid` | 自定义工具的 schema 缺 name、description，或 input_schema 不是 `type: object`；整个模块按失败处理 |
 | `bot.persona_rules_failed` | `PERSONA_RULES_FILE` 存在但读不出来，按没有处理 |
+| `bot.job_change_proposed` | 产生一条待确认的任务改动（chat_id、kind、job_id、proposal_id），确认卡片已发出或发送失败 |
+| `bot.job_change_applied` | 任务改动已执行（source 是 text 或 button，code 是 ok 或错误码） |
+| `bot.card_action_rejected` | 卡片按钮不是 `OWNER_OPEN_ID` 点的，已丢弃 |
+| `bot.card_action_invalid` | 按钮回调的事件或 value 格式不对，已丢弃 |
+| `bot.card_action_failed` | 处理一次按钮回调时抛了意外异常；监听进程继续处理后面的点击 |
+| `bot.card_send_failed` | 卡片消息发送失败或超时；调用方让 LLM 用文字转述 |
+| `bot.card_update_failed` | 用回调 token 更新卡片失败；改为新发一张卡片 |
+| `bot.card_listener_started` | 按钮回调监听进程（`lark-cli event consume card.action.trigger`）已启动 |
+| `bot.card_listener_failed` | 按钮回调监听进程起不来；bot 照常运行，只是按钮没反应，回复“确认”仍然可用 |
+| `bot.card_listener_exited` | 监听进程自己退出了（带 returncode）；按钮从此没反应，直到下次重启，回复“确认”仍然可用 |
+| `bot.card_listener_stop_failed` | 退出时给监听进程组发信号失败，或 SIGKILL 后仍没退出 |
+| `bot.inbox_failed` | 处理一条消息时抛了意外异常（比如回复确认后执行改动失败），带 message_id |
+| `bot.listening`、`bot.shutting_down` | 主循环开始读消息、收到退出信号 |
+| `bot.event_parse_failed` | 消息 consumer 输出了一行不是 JSON 的内容，已跳过 |
 
 ## 错误码
 
@@ -106,16 +120,17 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 | 错误码 | 含义 | 在哪返回 |
 |---|---|---|
-| `jobs.invalid_yaml` | jobs.yaml 语法错误，消息带行号 | `jobs.spec.parse_jobs_file` |
+| `jobs.invalid_yaml` | jobs.yaml 语法错误，消息带行号 | `jobs.spec.parse_jobs_file`、`jobs.store`（改写 jobs.yaml 前读不出来时） |
 | `jobs.invalid_spec` | jobs.yaml 校验失败，消息带字段路径，例如 `jobs[1].timeout`；`type: agent` 也走这里 | `jobs.spec.parse_jobs_file` |
 | `jobs.invalid_duration` | 时长格式不是 `30s` `15m` `3h` `1d` | `jobs.schedule.parse_duration` |
 | `jobs.invalid_schedule` | cron 或 `every` 写法无效 | `jobs.schedule.parse_schedule` |
-| `jobs.unknown_job` | 没有这个任务 id | `jobs.service`、`jobs.store.set_enabled` |
+| `jobs.unknown_job` | 没有这个任务 id，或 jobs.yaml 不存在 | `jobs.service`、`jobs.store.set_enabled`、`jobs.store.remove` |
 | `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
+| `jobs.rewrite_invalid` | 暂停、恢复或删除后生成的 jobs.yaml 解析不了，没有写入，原文件不变 | `jobs.store.YamlJobsStore` |
 | `jobs.no_such_run` | 任务没有第 n 次运行记录 | `jobs.service.logs_text` |
 | `jobs.run_failed` | 运行过程中抛了意外异常（已记日志 `jobs.task_failed`） | `jobs.service.run_job` |
 | `jobs.closing` | larkBot 正在退出，不再接新任务 | `jobs.service.run_job`、`run_now` |
-| `jobs.already_running` | `/run` 时任务还在运行 | `jobs.service.run_now` |
+| `jobs.already_running` | 要立即运行的任务还在运行 | `jobs.service.run_now`、`apply_change` |
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
 | `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |
 | `jobs.invalid_setting` | `JOBS_MAX_WORKERS` 不是正整数，或 `HEALTHCHECK_URL` 不以 http:// 或 https:// 开头 | `jobs.settings.load_settings` |
@@ -136,7 +151,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | 集成测试 | `tests/integration/`，真实 SQLite、子进程（echo、sleep、env）、YAML 文件，用 `tmp_path`；不发真实飞书消息 |
 | 部署脚本 | `tests/integration/deploy/`：tmp 里的临时 git 仓库，PATH 前面放假的 uv、lark-cli、launchctl，脚本用 `/bin/bash`（macOS 的 3.2）加 `LANG=en_US.UTF-8` 运行，用 `plutil -lint` 检查渲染出的 plist；旧 bot 进程用测试自己起的假进程；绝不调用真实的 launchctl、ctl.sh，也不用 pkill |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
-| 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
+| 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py` `jobs/interactive_cards.py` `shared/confirmation.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
 | 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 3 后是 51），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
 | 性质测试 | 每个领域计算函数、每个状态机至少一条 |
 | 替身 | 只替换系统边界（lark-cli、LLM、时钟），优先 fake |
