@@ -14,7 +14,7 @@ from jobs.policy import (
     decide_run_alerts,
     decide_stall_alert,
 )
-from jobs.ports import Clock, CommandRunner, JobsSource, Notifier, RunHistory
+from jobs.ports import Clock, CommandRunner, JobsSource, Notifier, RunHistory, StateStore
 from jobs.spec import JobSpec
 from jobs.views import render_job_detail, render_job_list, render_run_output
 from shared.result import Err, Ok, Result
@@ -25,6 +25,8 @@ HISTORY_WINDOW = 500
 JOB_DETAIL_RUNS = 10
 LOGS_REPLY_LINES = 60
 DIGEST_WINDOW = timedelta(hours=24)
+HEARTBEAT_KEY = "heartbeat_at"
+HEARTBEAT_INTERVAL = timedelta(minutes=1)
 
 
 class JobsService:
@@ -35,6 +37,7 @@ class JobsService:
         history: RunHistory,
         notifier: Notifier,
         runner: CommandRunner,
+        state: StateStore,
         clock: Clock,
         new_run_id: Callable[[], str],
         submit: Callable[[Callable[[], object]], object],
@@ -43,6 +46,7 @@ class JobsService:
         self._history = history
         self._notifier = notifier
         self._runner = runner
+        self._state = state
         self._clock = clock
         self._new_run_id = new_run_id
         self._submit = submit
@@ -52,7 +56,14 @@ class JobsService:
         self._first_seen: dict[str, datetime] = {}
         self._digest_days: set[str] = set()
         self._booted_at = clock.now()
-        self._previous_activity = history.last_activity_at()
+        self._previous_activity = _parse_moment(state.get(HEARTBEAT_KEY))
+        self._last_beat: datetime | None = None
+
+    def beat(self, now: datetime) -> None:
+        if self._last_beat is not None and now - self._last_beat < HEARTBEAT_INTERVAL:
+            return
+        self._state.set(HEARTBEAT_KEY, now.isoformat())
+        self._last_beat = now
 
     def is_running(self, job_id: str) -> bool:
         with self._lock:
@@ -263,3 +274,7 @@ def _effective_job(job: JobSpec, trigger: RunTrigger) -> JobSpec:
         update={"on_success": True, "on_failure": True, "repeat_every": 1}
     )
     return job.model_copy(update={"notify": notify})
+
+
+def _parse_moment(text: str | None) -> datetime | None:
+    return datetime.fromisoformat(text) if text else None

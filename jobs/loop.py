@@ -51,6 +51,7 @@ class SchedulerLoop:
         for job in active:
             self._advance(job, now=now, timezone=jobs_file.timezone)
         self._first_tick_done = True
+        self._service.beat(now)
         self._service.check_stalls(now)
         self._service.maybe_send_digest(now)
 

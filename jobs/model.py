@@ -16,6 +16,7 @@ class RunStatus(StrEnum):
     SKIPPED_OVERLAP = "skipped_overlap"
     MISSED = "missed"
     CRASHED = "crashed"
+    RUNNING = "running"
 
 
 class RunTrigger(StrEnum):
@@ -75,3 +76,9 @@ class Alert:
     job_id: str | None
     text: str
     idempotency_key: str
+
+
+@dataclass(frozen=True)
+class RunningRun:
+    run: RunRecord
+    process_group_id: int | None

@@ -5,7 +5,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from jobs.model import RunRecord, RunStatus, RunTrigger
+from jobs.model import RunningRun, RunRecord, RunStatus, RunTrigger
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS job_runs (
@@ -17,14 +17,23 @@ CREATE TABLE IF NOT EXISTS job_runs (
     started_at TEXT NOT NULL,
     finished_at TEXT NOT NULL,
     exit_code INTEGER,
-    output_tail TEXT NOT NULL
+    output_tail TEXT NOT NULL,
+    process_group_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS job_runs_by_job ON job_runs (job_id, started_at);
 CREATE INDEX IF NOT EXISTS job_runs_by_start ON job_runs (started_at);
 """
+ADD_PROCESS_GROUP_COLUMN = "ALTER TABLE job_runs ADD COLUMN process_group_id INTEGER"
+TABLE_COLUMNS = "PRAGMA table_info(job_runs)"
 INSERT_RUN = (
     "INSERT OR REPLACE INTO job_runs (run_id, job_id, trigger, status, scheduled_at, "
-    "started_at, finished_at, exit_code, output_tail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "started_at, finished_at, exit_code, output_tail, process_group_id) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+SELECT_RUNNING = (
+    "SELECT run_id, job_id, trigger, status, scheduled_at, started_at, finished_at, "
+    "exit_code, output_tail, process_group_id FROM job_runs WHERE status = ? "
+    "ORDER BY started_at ASC"
 )
 SELECT_RUNS = (
     "SELECT run_id, job_id, trigger, status, scheduled_at, started_at, finished_at, "
@@ -34,7 +43,6 @@ SELECT_RECENT = SELECT_RUNS + "WHERE job_id = ? ORDER BY started_at DESC LIMIT ?
 SELECT_SINCE = SELECT_RUNS + "WHERE started_at >= ? ORDER BY started_at ASC"
 SELECT_LAST_SCHEDULED = "SELECT MAX(scheduled_at) FROM job_runs WHERE job_id = ?"
 SELECT_LAST_SUCCESS = "SELECT MAX(finished_at) FROM job_runs WHERE job_id = ? AND status = ?"
-SELECT_LAST_ACTIVITY = "SELECT MAX(finished_at) FROM job_runs"
 
 
 class SqliteRunHistory:
@@ -44,8 +52,22 @@ class SqliteRunHistory:
         self._connection = sqlite3.connect(db_path, check_same_thread=False)
         with self._lock:
             self._connection.executescript(SCHEMA)
+            columns = [row[1] for row in self._connection.execute(TABLE_COLUMNS)]
+            if "process_group_id" not in columns:
+                self._connection.execute(ADD_PROCESS_GROUP_COLUMN)
 
     def save(self, run: RunRecord) -> None:
+        self._save(run, process_group_id=None)
+
+    def save_running(self, run: RunRecord, *, process_group_id: int) -> None:
+        self._save(run, process_group_id=process_group_id)
+
+    def running_runs(self) -> list[RunningRun]:
+        with self._lock:
+            rows = self._connection.execute(SELECT_RUNNING, (RunStatus.RUNNING.value,)).fetchall()
+        return [RunningRun(_to_run(row[:9]), row[9]) for row in rows]
+
+    def _save(self, run: RunRecord, *, process_group_id: int | None) -> None:
         row = (
             run.run_id,
             run.job_id,
@@ -56,6 +78,7 @@ class SqliteRunHistory:
             _to_text(run.finished_at),
             run.exit_code,
             run.output_tail,
+            process_group_id,
         )
         with self._lock, self._connection:
             self._connection.execute(INSERT_RUN, row)
@@ -71,9 +94,6 @@ class SqliteRunHistory:
 
     def last_success_at(self, job_id: str) -> datetime | None:
         return self._select_moment(SELECT_LAST_SUCCESS, (job_id, RunStatus.OK.value))
-
-    def last_activity_at(self) -> datetime | None:
-        return self._select_moment(SELECT_LAST_ACTIVITY, ())
 
     def _select_runs(self, query: str, parameters: tuple[object, ...]) -> list[RunRecord]:
         with self._lock:

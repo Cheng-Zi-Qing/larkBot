@@ -81,15 +81,6 @@ def test_last_success_ignores_failures_and_returns_the_finish_time(tmp_path: Pat
     assert history.last_success_at("job-a") == T0 + timedelta(seconds=5)
 
 
-def test_last_activity_is_the_latest_finish_across_jobs(tmp_path: Path) -> None:
-    history = build_history(tmp_path)
-    assert history.last_activity_at() is None
-    history.save(build_run_at(T0, run_id="r0", status=RunStatus.OK))
-    history.save(build_run_at(T0 + HOUR, run_id="r1", status=RunStatus.OK, job_id="job-b"))
-
-    assert history.last_activity_at() == T0 + HOUR + timedelta(seconds=5)
-
-
 def test_runs_survive_reopening_the_database(tmp_path: Path) -> None:
     build_history(tmp_path).save(build_run())
 
@@ -101,4 +92,50 @@ def test_database_parent_directory_is_created(tmp_path: Path) -> None:
 
     history.save(build_run())
 
-    assert history.last_activity_at() == datetime(2026, 12, 11, 8, 0, 5, tzinfo=UTC)
+    assert history.last_scheduled_at("job-a") == datetime(2026, 12, 11, 8, 0, tzinfo=UTC)
+
+
+def test_a_running_row_is_listed_with_its_process_group(tmp_path: Path) -> None:
+    history = build_history(tmp_path)
+    running = build_run(status=RunStatus.RUNNING, exit_code=None, output_tail="", finished_at=T0)
+
+    history.save_running(running, process_group_id=4242)
+
+    [entry] = history.running_runs()
+    assert entry.run == running
+    assert entry.process_group_id == 4242
+
+
+def test_a_running_row_counts_as_scheduled_but_not_as_success_or_activity(
+    tmp_path: Path,
+) -> None:
+    history = build_history(tmp_path)
+    running = build_run(
+        status=RunStatus.RUNNING,
+        exit_code=None,
+        output_tail="",
+        scheduled_at=T0 + HOUR,
+        finished_at=T0,
+    )
+
+    history.save_running(running, process_group_id=1)
+
+    assert history.last_scheduled_at("job-a") == T0 + HOUR
+    assert history.last_success_at("job-a") is None
+
+
+def test_finishing_a_run_removes_it_from_the_running_list(tmp_path: Path) -> None:
+    history = build_history(tmp_path)
+    history.save_running(build_run(status=RunStatus.RUNNING, finished_at=T0), process_group_id=1)
+
+    history.save(build_run(status=RunStatus.OK))
+
+    assert history.running_runs() == []
+    assert [run.status for run in history.recent("job-a", limit=5)] == [RunStatus.OK]
+
+
+def test_only_running_rows_are_listed(tmp_path: Path) -> None:
+    history = build_history(tmp_path)
+    history.save(build_run(run_id="done"))
+
+    assert history.running_runs() == []

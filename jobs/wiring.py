@@ -15,6 +15,7 @@ from jobs.ports import Clock, Notifier
 from jobs.runner import SubprocessCommandRunner
 from jobs.service import JobsService
 from jobs.settings import JobsSettings
+from jobs.state import SqliteStateStore
 from jobs.store import YamlJobsStore
 from shared.errors import InvariantError
 from shared.result import Err
@@ -83,6 +84,7 @@ def start(
         source=source,
         history=history,
         notifier=notifier,
+        state=SqliteStateStore(settings.db_path),
         runner=SubprocessCommandRunner(
             log_dir=settings.log_dir, clock=clock, parent_env=parent_env
         ),

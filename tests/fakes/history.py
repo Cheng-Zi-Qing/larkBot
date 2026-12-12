@@ -2,15 +2,29 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from jobs.model import RunRecord, RunStatus
+from jobs.model import RunningRun, RunRecord, RunStatus
 
 
 class InMemoryRunHistory:
     def __init__(self) -> None:
         self.runs: list[RunRecord] = []
+        self.groups: dict[str, int] = {}
 
     def save(self, run: RunRecord) -> None:
+        self.runs = [existing for existing in self.runs if existing.run_id != run.run_id]
         self.runs.append(run)
+        self.groups.pop(run.run_id, None)
+
+    def save_running(self, run: RunRecord, *, process_group_id: int) -> None:
+        self.save(run)
+        self.groups[run.run_id] = process_group_id
+
+    def running_runs(self) -> list[RunningRun]:
+        return [
+            RunningRun(run, self.groups.get(run.run_id))
+            for run in self.runs
+            if run.status is RunStatus.RUNNING
+        ]
 
     def recent(self, job_id: str, *, limit: int) -> list[RunRecord]:
         if limit < 1:
@@ -32,6 +46,3 @@ class InMemoryRunHistory:
             if run.job_id == job_id and run.status is RunStatus.OK
         ]
         return max(times, default=None)
-
-    def last_activity_at(self) -> datetime | None:
-        return max((run.finished_at for run in self.runs), default=None)

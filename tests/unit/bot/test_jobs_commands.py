@@ -13,6 +13,7 @@ from tests.fakes.history import InMemoryRunHistory
 from tests.fakes.notifier import RecordingNotifier
 from tests.fakes.runner import ScriptedCommandRunner
 from tests.fakes.source import InMemoryJobsSource
+from tests.fakes.state import InMemoryStateStore
 
 
 class Rig:
@@ -22,12 +23,14 @@ class Rig:
         self.notifier = RecordingNotifier()
         self.source = InMemoryJobsSource(build_job(name="Nightly sync"), timezone="UTC")
         self.runner = ScriptedCommandRunner(self.clock)
+        self.state = InMemoryStateStore()
         self.deferred: list[object] = []
         self.service = JobsService(
             source=self.source,
             history=self.history,
             notifier=self.notifier,
             runner=self.runner,
+            state=self.state,
             clock=self.clock,
             new_run_id=lambda: "run-x",
             submit=self.deferred.append,

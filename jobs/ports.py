@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
-from jobs.model import Alert, RunRecord, RunTrigger
+from jobs.model import Alert, RunningRun, RunRecord, RunTrigger
 from jobs.spec import JobsFile, JobSpec
 from shared.result import Result
 
@@ -19,7 +19,15 @@ class RunHistory(Protocol):
 
     def last_success_at(self, job_id: str) -> datetime | None: ...
 
-    def last_activity_at(self) -> datetime | None: ...
+    def save_running(self, run: RunRecord, *, process_group_id: int) -> None: ...
+
+    def running_runs(self) -> list[RunningRun]: ...
+
+
+class StateStore(Protocol):
+    def get(self, key: str) -> str | None: ...
+
+    def set(self, key: str, value: str) -> None: ...
 
 
 class Notifier(Protocol):

@@ -17,6 +17,7 @@ from tests.fakes.history import InMemoryRunHistory
 from tests.fakes.notifier import RecordingNotifier
 from tests.fakes.runner import ScriptedCommandRunner
 from tests.fakes.source import InMemoryJobsSource
+from tests.fakes.state import InMemoryStateStore
 
 HOUR = timedelta(hours=1)
 
@@ -29,6 +30,7 @@ class Harness:
     notifier: RecordingNotifier
     runner: ScriptedCommandRunner
     source: InMemoryJobsSource
+    state: InMemoryStateStore
     deferred: list[Callable[[], object]]
 
     def run_deferred(self) -> None:
@@ -45,6 +47,7 @@ def build_harness(*jobs: JobSpec, now: datetime = T0, timezone: str = "UTC") -> 
     history = InMemoryRunHistory()
     notifier = RecordingNotifier()
     runner = ScriptedCommandRunner(clock)
+    state = InMemoryStateStore()
     source = InMemoryJobsSource(*(jobs or (build_job(),)), timezone=timezone)
     deferred: list[Callable[[], object]] = []
     ids = count(1)
@@ -53,11 +56,12 @@ def build_harness(*jobs: JobSpec, now: datetime = T0, timezone: str = "UTC") -> 
         history=history,
         notifier=notifier,
         runner=runner,
+        state=state,
         clock=clock,
         new_run_id=lambda: f"run-{next(ids)}",
         submit=deferred.append,
     )
-    return Harness(service, clock, history, notifier, runner, source, deferred)
+    return Harness(service, clock, history, notifier, runner, source, state, deferred)
 
 
 def run_ok(harness: Harness, job_id: str = "job-a") -> None:
@@ -282,6 +286,7 @@ def test_startup_notice_mentions_version_last_activity_and_missed_runs() -> None
     clock_start = T0 + 5 * HOUR
     harness = build_harness(now=clock_start)
     harness.history.save(build_run_at(T0, run_id="r0", status=RunStatus.OK))
+    harness.state.set("heartbeat_at", (T0 + 2 * HOUR).isoformat())
     harness = rebuild_after_history(harness)
     job = harness.source.current().jobs[0]
     harness.service.record_skip(job, status=RunStatus.MISSED, scheduled_at=T0 + 2 * HOUR)
@@ -291,7 +296,8 @@ def test_startup_notice_mentions_version_last_activity_and_missed_runs() -> None
     [notice] = harness.notifier.sent
     assert notice.kind is AlertKind.STARTUP
     assert "0.2.0" in notice.text
-    assert (T0 + timedelta(seconds=5)).isoformat() in notice.text
+    assert (T0 + 2 * HOUR).isoformat() in notice.text
+    assert (T0 + timedelta(seconds=5)).isoformat() not in notice.text
     assert "job-a" in notice.text
 
 
@@ -303,11 +309,14 @@ def rebuild_after_history(old: Harness) -> Harness:
         history=old.history,
         notifier=old.notifier,
         runner=old.runner,
+        state=old.state,
         clock=old.clock,
         new_run_id=lambda: f"boot-{next(ids)}",
         submit=deferred.append,
     )
-    return Harness(service, old.clock, old.history, old.notifier, old.runner, old.source, deferred)
+    return Harness(
+        service, old.clock, old.history, old.notifier, old.runner, old.source, old.state, deferred
+    )
 
 
 def test_list_text_shows_every_job_with_state_and_last_result() -> None:
@@ -571,3 +580,14 @@ def test_failed_alert_delivery_is_logged_with_kind_and_code(
     run_ok(harness)
 
     assert "kind=failure code=jobs.notify_failed" in caplog.text
+
+
+def test_heartbeat_is_persisted_at_most_once_a_minute() -> None:
+    harness = build_harness()
+
+    harness.service.beat(T0)
+    harness.service.beat(T0 + timedelta(seconds=59))
+    assert harness.state.get("heartbeat_at") == T0.isoformat()
+
+    harness.service.beat(T0 + timedelta(seconds=60))
+    assert harness.state.get("heartbeat_at") == (T0 + timedelta(seconds=60)).isoformat()

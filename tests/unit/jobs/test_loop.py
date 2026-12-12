@@ -15,6 +15,7 @@ from tests.fakes.history import InMemoryRunHistory
 from tests.fakes.notifier import RecordingNotifier
 from tests.fakes.runner import ScriptedCommandRunner
 from tests.fakes.source import InMemoryJobsSource
+from tests.fakes.state import InMemoryStateStore
 
 MINUTE = timedelta(minutes=1)
 HOUR = timedelta(hours=1)
@@ -28,6 +29,7 @@ class World:
         self.history = InMemoryRunHistory()
         self.notifier = RecordingNotifier()
         self.runner = ScriptedCommandRunner(self.clock)
+        self.state = InMemoryStateStore()
         self.source = InMemoryJobsSource(*jobs, timezone="UTC")
         ids = iter(range(1, 1000))
         self.service = JobsService(
@@ -35,6 +37,7 @@ class World:
             history=self.history,
             notifier=self.notifier,
             runner=self.runner,
+            state=self.state,
             clock=self.clock,
             new_run_id=lambda: f"run-{next(ids)}",
             submit=lambda task: task(),
@@ -250,3 +253,11 @@ def test_run_forever_survives_a_failing_tick_and_stops_on_request() -> None:
     loop.run_forever(stop)
 
     assert len(world.runner.calls) == 1
+
+
+def test_every_tick_records_a_heartbeat() -> None:
+    world = World(hourly(), now=NINE - MINUTE)
+
+    world.tick()
+
+    assert world.state.get("heartbeat_at") == (NINE - MINUTE).isoformat()
