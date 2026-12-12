@@ -15,6 +15,7 @@ MODULES = (
     "shared/confirmation.py",
     "plans/journal.py",
     "shared/restart_policy.py",
+    "docs_access/requests.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0

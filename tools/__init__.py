@@ -12,6 +12,7 @@ from typing import Any, Callable
 import config
 import hooks
 import logger
+from docs_access import tools as docs_access_tools
 from hooks import HookContext
 from shared import cancellation, group_process
 
@@ -40,6 +41,7 @@ TOOL_REGISTRY: dict[str, ToolDef] = {}
 AUDIT_TOOLS: dict[str, str] = {
     "create_doc": "create",
     "edit_doc": "update",
+    "rename_doc": "update",
     "write_table": "create",
     "base_create": "create",
     "table_create": "create",
@@ -209,13 +211,20 @@ def execute_tool(
         memory.set_cache(cache_key, result.output, session_id)
 
     # Document index: async index on doc tool success
-    if tool_name in memory._DOC_TOOLS and result.success and not result.cached:
+    if (
+        tool_name in memory._DOC_TOOLS
+        and result.success
+        and not result.cached
+        and (
+            tool_name != "read_doc"
+            or docs_access_tools.is_whole_document(tool_input, result.output)
+        )
+    ):
         memory.try_index_document(tool_name, tool_input, result.output)
 
     # Doc write failure: hint LLM to output content directly to user
     _DOC_WRITE_TOOLS = (
         "create_doc",
-        "edit_doc",
         "create_markdown",
         "overwrite_markdown",
         "patch_markdown",

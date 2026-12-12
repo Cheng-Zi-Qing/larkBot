@@ -45,6 +45,7 @@ bot/            飞书事件入口：consumer、supervisor（consumer 退出后�
 agent/          agent 循环：loop、gate、planner、executor、history、progress
 tools/          飞书工具：__init__ 是注册表和执行，其余每个文件一个领域（im、docs、base、sheets…），按 TOOL_DOMAINS 的顺序注册
 memory/         SQLite 记忆：store（连接和建表）、session、cache、doc_index、summary、recall
+docs_access/     飞书文档读写：requests（参数校验和 lark-cli 命令，纯函数）、gateway（调 lark-cli）、tools（read_doc、edit_doc 的实现和版本记录）
 agent/approvals.py  高危调用签名（工具名 + 规范化参数哈希），确认只放行签名一致的那次调用
 personas/  persona_tools/  workflows/   角色、角色专用工具、工作流模板
 llm.py  config.py  hooks.py  logger.py  web_tools.py  embedding.py  plan_tool.py
@@ -153,6 +154,8 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.already_running` | 要立即运行的任务还在运行 | `jobs.service.run_now`、`apply_change` |
 | `jobs.notify_failed` | lark-cli 发送提醒失败或超时 | `jobs.notify.LarkCliNotifier` |
 | `jobs.owner_open_id_missing` | `OWNER_OPEN_ID` 没配置 | `jobs.settings.load_settings` |
+| `docs.invalid_request` | `read_doc`、`edit_doc` 的参数不完整或互相冲突，没有调用 lark-cli | `docs_access.requests.parse_fetch`、`parse_update` |
+| `docs.cli_failed` | lark-cli 读写文档失败、超时、没返回 JSON，或返回 `ok: false` | `docs_access.gateway.LarkDocs.call` |
 | `llm.unreachable` | 启动自检调 LLM 时 SDK 报错（key 不对、模型不存在、网络不通等） | `llm.probe` |
 | `transport.send_failed` | lark-cli 发回复失败、超时或拒绝了 markdown 和纯文本两种格式 | `bot.transport.send_reply` |
 | `jobs.invalid_setting` | `JOBS_MAX_WORKERS` 不是正整数，或 `HEALTHCHECK_URL` 不以 http:// 或 https:// 开头 | `jobs.settings.load_settings` |

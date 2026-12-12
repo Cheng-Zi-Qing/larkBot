@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from docs_access import tools as docs_access_tools
+from shared.lark_cli import literal_value
 from tools import ToolDef, _schema, register
 
 register(
@@ -52,28 +54,49 @@ register(
 register(
     ToolDef(
         name="read_doc",
-        description="读取飞书文档内容",
+        description=(
+            "读取飞书文档。长文档先用 scope=outline 看大纲，再按节（section）、段落区间（range）"
+            "或关键词（keyword）读需要的部分；要精确修改时加 detail=with-ids 拿到段落 ID。"
+            "整篇超过上限时只返回大纲。"
+        ),
         identity="user",
         label="读取文档",
         claude_schema=_schema(
             "read_doc",
-            "Read a Lark document by its ID or URL",
+            "Read a Lark document, whole or in part. For long documents read the outline first, "
+            "then a section, block range or keyword match. Use detail=with-ids to get block IDs "
+            "for edit_doc. A full read of a very long document returns only the outline.",
             {
                 "doc": {"type": "string", "description": "Document ID or URL"},
+                "scope": {
+                    "type": "string",
+                    "enum": ["full", "outline", "section", "range", "keyword"],
+                    "description": "full (default) | outline | section | range | keyword",
+                },
+                "detail": {
+                    "type": "string",
+                    "enum": ["simple", "with-ids", "full"],
+                    "description": "with-ids returns block IDs needed by edit_doc block commands",
+                },
+                "keyword": {
+                    "type": "string",
+                    "description": "For scope=keyword; a|b matches either",
+                },
+                "start_block_id": {
+                    "type": "string",
+                    "description": "Heading block ID for scope=section; range start for scope=range",
+                },
+                "end_block_id": {
+                    "type": "string",
+                    "description": "Range end for scope=range; -1 means document end",
+                },
+                "context_before": {"type": "integer", "description": "Sibling blocks before"},
+                "context_after": {"type": "integer", "description": "Sibling blocks after"},
+                "max_depth": {"type": "integer", "description": "Heading level cap for outline"},
             },
             ["doc"],
         ),
-        build_command=lambda i: [
-            "lark-cli",
-            "docs",
-            "+fetch",
-            "--as",
-            "user",
-            "--api-version",
-            "v2",
-            "--doc",
-            i["doc"],
-        ],
+        python_func=docs_access_tools.read_doc,
     )
 )
 
@@ -81,65 +104,95 @@ register(
     ToolDef(
         name="edit_doc",
         description=(
-            "编辑已有飞书文档。支持追加、覆盖、文本替换三种模式。"
-            '链接格式：XML 模式用 <a href="URL">文字</a>，Markdown 模式用 [文字](URL)。'
-            '链接预览卡片：<a type="url-preview" href="URL">标题</a>。'
-            '书签块：<bookmark name="标题" href="URL"></bookmark>。'
-            "注意：str_replace 的 pattern 在 XML 模式下只能行内匹配，跨行匹配请用 doc_format=markdown。"
+            "编辑已有飞书文档。改一段用 block_replace、在某段后插入用 block_insert_after、"
+            "删段用 block_delete、移动用 block_move_after、复制用 block_copy_insert_after，"
+            "段落 ID 先用 read_doc 的 detail=with-ids 取；行内改字用 str_replace；"
+            "append 追加到文末；overwrite 覆盖整篇（会丢评论等内容，尽量不用）。"
+            "如果文档在你读取后被别人改过，写入会失败，重新读再改。改标题用 rename_doc。"
+            '链接：XML 用 <a href="URL">文字</a>，Markdown 用 [文字](URL)。'
         ),
         identity="user",
         category="write",
         label="编辑文档",
         claude_schema=_schema(
             "edit_doc",
-            'Edit an existing Lark document. Commands: append (add to end), overwrite (replace all), str_replace (find-and-replace text). For links use <a href="URL">text</a> in XML or [text](url) in markdown.',
+            "Edit an existing Lark document. Prefer block commands with block IDs from "
+            "read_doc(detail=with-ids): block_replace, block_insert_after, block_delete, "
+            "block_move_after, block_copy_insert_after. str_replace for inline text, append for "
+            "the end, overwrite only to replace the whole document. The write fails if the "
+            "document changed after your last read; read again, then edit. Each write is read "
+            "back to confirm it landed. To change the title use rename_doc.",
             {
                 "doc": {"type": "string", "description": "Document ID or URL"},
-                "content": {
-                    "type": "string",
-                    "description": 'New content (XML default, or markdown if doc_format=markdown). Links: <a href="URL">text</a> or [text](url)',
-                },
                 "command": {
                     "type": "string",
-                    "description": "Edit command: append | overwrite | str_replace",
-                    "enum": ["append", "overwrite", "str_replace"],
+                    "enum": [
+                        "append",
+                        "overwrite",
+                        "str_replace",
+                        "block_insert_after",
+                        "block_replace",
+                        "block_delete",
+                        "block_move_after",
+                        "block_copy_insert_after",
+                    ],
                 },
-                "pattern": {
+                "content": {
                     "type": "string",
-                    "description": "For str_replace: text to find. Supports '前缀...后缀' ellipsis syntax in markdown mode for cross-line matching",
+                    "description": "New content, XML by default or markdown with doc_format=markdown",
                 },
-                "doc_format": {
+                "pattern": {"type": "string", "description": "For str_replace: inline text"},
+                "doc_format": {"type": "string", "enum": ["xml", "markdown"]},
+                "block_id": {
                     "type": "string",
-                    "description": "Content format: xml (default, supports rich formatting) | markdown (simpler, supports cross-line str_replace)",
-                    "enum": ["xml", "markdown"],
+                    "description": "Target block; -1 is document end, 0 document start",
                 },
-                "new_title": {
+                "start_block_id": {
                     "type": "string",
-                    "description": "Optional: also update the document title",
+                    "description": "Range start for block_replace/block_delete",
+                },
+                "end_block_id": {
+                    "type": "string",
+                    "description": "Range end for block_replace/block_delete",
+                },
+                "src_block_ids": {
+                    "type": "string",
+                    "description": "Comma-separated source blocks to move or copy",
                 },
             },
-            ["doc", "content", "command"],
+            ["doc", "command"],
         ),
-        build_command=lambda i: (
-            [
-                "lark-cli",
-                "docs",
-                "+update",
-                "--as",
-                "user",
-                "--api-version",
-                "v2",
-                "--doc",
-                i["doc"],
-                "--command",
-                i["command"],
-                "--content",
-                i["content"],
-            ]
-            + (["--doc-format", i["doc_format"]] if i.get("doc_format") else [])
-            + (["--pattern", i["pattern"]] if i.get("pattern") else [])
-            + (["--new-title", i["new_title"]] if i.get("new_title") else [])
+        python_func=docs_access_tools.edit_doc,
+    )
+)
+
+register(
+    ToolDef(
+        name="rename_doc",
+        description="修改飞书文档（或表格、多维表格、幻灯片、知识库节点）的标题",
+        identity="user",
+        category="write",
+        label="改文档标题",
+        claude_schema=_schema(
+            "rename_doc",
+            "Rename a Lark document, sheet, base, slides or wiki node by URL",
+            {
+                "url": {"type": "string", "description": "URL of the document to rename"},
+                "title": {"type": "string", "description": "New title, not empty"},
+            },
+            ["url", "title"],
         ),
+        build_command=lambda i: [
+            "lark-cli",
+            "drive",
+            "+update-title",
+            "--as",
+            "user",
+            "--url",
+            i["url"],
+            "--title",
+            literal_value(i["title"]),
+        ],
     )
 )
 

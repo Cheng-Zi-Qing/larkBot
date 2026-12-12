@@ -6,6 +6,7 @@ search_chats
 create_doc
 read_doc
 edit_doc
+rename_doc
 search_docs
 doc_insert_media
 read_table
