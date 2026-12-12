@@ -22,12 +22,13 @@ def main():
     import hooks
     import logger
     from bot.consumer import shutdown_consumer, start_event_consumer
-    from bot.jobs_runtime import start_jobs_runtime
+    from bot.jobs_runtime import install_sigterm_handler, start_jobs_runtime
     from bot.router import _executor, shutdown
     from bot.router import handle_message as _handle
 
     config.validate()
     hooks.load_custom_hooks()
+    install_sigterm_handler()
     jobs_runtime = start_jobs_runtime(os.environ)
     proc = start_event_consumer()
     print("[BOT] Listening for messages...", file=sys.stderr)
@@ -45,9 +46,9 @@ def main():
     except KeyboardInterrupt:
         print("\n[BOT] Shutting down...", file=sys.stderr)
     finally:
+        jobs_runtime.shutdown()
         shutdown()
         shutdown_consumer(proc)
-        jobs_runtime.shutdown()
 
 
 if __name__ == "__main__":

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+import signal
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -8,7 +11,7 @@ import pytest
 
 import bot
 from bot import jobs_commands
-from bot.jobs_runtime import start_jobs_runtime
+from bot.jobs_runtime import JobsRuntime, install_sigterm_handler, start_jobs_runtime
 from jobs.model import Alert, AlertKind
 from shared.errors import InvariantError
 from tests.fakes.notifier import RecordingNotifier
@@ -79,3 +82,51 @@ def test_main_starts_the_scheduler_and_stops_it_when_the_consumer_ends(
 
     assert non_digest_kinds(notifier.sent) == [AlertKind.STARTUP]
     assert jobs_commands.reply_for("/jobs") == "定时任务未启用"
+
+
+def terminate_self_and_wait() -> None:
+    os.kill(os.getpid(), signal.SIGTERM)
+    time.sleep(2)
+
+
+def test_sigterm_is_turned_into_the_normal_shutdown_path() -> None:
+    previous = signal.getsignal(signal.SIGTERM)
+    install_sigterm_handler()
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            terminate_self_and_wait()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def test_main_installs_the_sigterm_handler_and_stops_jobs_before_anything_else(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name, value in environment(tmp_path).items():
+        monkeypatch.setenv(name, value)
+    consumer = MagicMock()
+    consumer.stdout = iter([])
+    previous = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    order: list[str] = []
+    original_shutdown = JobsRuntime.shutdown
+
+    def spy_shutdown(runtime: JobsRuntime) -> None:
+        order.append("jobs")
+        original_shutdown(runtime)
+
+    with (
+        patch("bot.consumer.start_event_consumer", return_value=consumer),
+        patch("bot.consumer.shutdown_consumer", side_effect=lambda proc: order.append("consumer")),
+        patch("bot.jobs_runtime.build_notifier", return_value=RecordingNotifier()),
+        patch("bot.jobs_runtime.JobsRuntime.shutdown", spy_shutdown),
+        patch("config.validate"),
+        patch("hooks.load_custom_hooks"),
+    ):
+        try:
+            run_main()
+            handler = signal.getsignal(signal.SIGTERM)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+
+    assert handler is not signal.SIG_DFL
+    assert order == ["jobs", "consumer"]

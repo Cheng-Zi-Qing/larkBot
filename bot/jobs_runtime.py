@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import signal
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import FrameType
 
 from bot import jobs_commands
 from jobs import wiring
@@ -38,3 +40,11 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
     )
     jobs_commands.install(running.service)
     return JobsRuntime(running)
+
+
+def install_sigterm_handler() -> None:
+    signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
+
+
+def _raise_keyboard_interrupt(signal_number: int, frame: FrameType | None) -> None:
+    raise KeyboardInterrupt
