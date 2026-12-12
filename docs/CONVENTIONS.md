@@ -43,8 +43,8 @@
 ```text
 bot/            飞书事件入口：consumer、router、commands、transport
 agent/          agent 循环：loop、gate、planner、executor、history、progress
-tools.py        飞书工具注册表（第 2 个 PR 拆成 tools/ 包）
-memory.py       SQLite 记忆（第 2 个 PR 拆成 memory/ 包）
+tools/          飞书工具：__init__ 是注册表和执行，其余每个文件一个领域（im、docs、base、sheets…），按 TOOL_DOMAINS 的顺序注册
+memory/         SQLite 记忆：store（连接和建表）、session、cache、doc_index、summary、recall
 personas/  persona_tools/  workflows/   角色、角色专用工具、工作流模板
 llm.py  config.py  hooks.py  logger.py  web_tools.py  embedding.py  plan_tool.py
 jobs/           定时任务：领域、业务、端口、基础设施、组装（见下）

@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.6.0"
+version = "0.6.1"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -71,7 +71,7 @@ max-statements = 40
 "hooks_custom/example.py" = ["PLR2004", "T201"]
 "llm.py" = ["C901", "F401", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "PLW0603", "SIM108"]
 "logger.py" = ["F401", "PLR0917"]
-"memory.py" = ["B905", "C901", "E501", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "PLR2004", "PLW0602", "PLW0603", "PLW2901", "RUF059", "S110", "SIM105"]
+"memory/*.py" = ["B905", "C901", "E501", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "PLR2004", "PLW0602", "PLW0603", "PLW2901", "RUF059", "S110", "SIM105"]
 "persona_tools/_helpers.py" = ["PLC0415", "PLR0917"]
 "persona_tools/analyst.py" = ["C901", "E501", "PLR0912"]
 "persona_tools/assistant.py" = ["E501"]
@@ -86,7 +86,7 @@ max-statements = 40
 "scripts/init_env.py" = ["C901", "PLC0415", "PLR0912", "PLW1510", "S607", "T201"]
 "scripts/llm_smoke.py" = ["E402", "T201"]
 "tests/unit/bot/test_bot_package.py" = ["E501", "F401", "F841", "N812", "PLC0415", "PT009", "RUF015", "SIM117"]
-"tools.py" = ["E501", "F401", "N806", "PLC0415", "PLR0911", "PLR0917", "PLR2004", "PLW1510", "S603", "UP035"]
+"tools/*.py" = ["E501", "F401", "N806", "PLC0415", "PLR0911", "PLR0917", "PLR2004", "PLW1510", "S603", "UP035"]
 "web_tools.py" = ["B904", "E501", "F401", "PLC0415", "PLR0917", "S310"]
 "workflows/__init__.py" = ["E402", "F401", "UP045"]
 
@@ -130,6 +130,7 @@ module = [
     "llm",
     "logger",
     "memory",
+    "memory.*",
     "persona_tools._helpers",
     "persona_tools.analyst",
     "persona_tools.assistant",
@@ -141,6 +142,7 @@ module = [
     "scripts.llm_smoke",
     "tests.unit.bot.test_bot_package",
     "tools",
+    "tools.*",
     "web_tools",
     "workflows",
 ]
