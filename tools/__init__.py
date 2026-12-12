@@ -13,6 +13,7 @@ import config
 import hooks
 import logger
 from hooks import HookContext
+from shared import cancellation, group_process
 
 
 @dataclass
@@ -298,7 +299,13 @@ def _execute_cli_tool(
 
     start = time.monotonic()
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=config.TOOL_TIMEOUT)
+        proc = group_process.run(
+            cmd, timeout_seconds=config.TOOL_TIMEOUT, cancel_event=cancellation.current()
+        )
+    except group_process.RunCancelledError:
+        duration_ms = (time.monotonic() - start) * 1000
+        logger.log_error(request_id, tool_def.name, "Cancelled", duration_ms=duration_ms)
+        return ToolResult(output="Tool call cancelled", success=False)
     except subprocess.TimeoutExpired:
         duration_ms = (time.monotonic() - start) * 1000
         logger.log_error(request_id, tool_def.name, "TimeoutError", duration_ms=duration_ms)

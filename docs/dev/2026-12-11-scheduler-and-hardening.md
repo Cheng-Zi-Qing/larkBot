@@ -192,6 +192,10 @@ jobs:
 - R6：去重按 6 小时 TTL 淘汰，最多记 5000 条，超出时丢最早的；时间用单调时钟，测试里注入
 - R7：`send_reply` 返回 `Ok(None)` 或 `Err("transport.send_failed")`。不自动重试：明确拒绝时本来就已改发纯文本，超时可能已经发出，重发会重复。对话的最终回复丢了记 `bot.reply_lost`
 - 顺带修了一个从 PR 1 就存在的问题：锁定的 anthropic 2.x 和 openai 3.x 改用 httpx2，`llm.py` 还在传 `httpx.Timeout`，两个 SDK 在发请求前就抛 TypeError，所以按 uv.lock 装出来的环境调不通 LLM。现在用各自 SDK 的 `Timeout`，并加了用真客户端发请求的测试（单元测试原来都 mock 了客户端，所以没发现）
+- R1：只重启「启动成功后又退出」的 consumer；第一次启动就失败仍然直接退出，交给 launchd 重启整个进程。连续跑满 5 分钟算稳定，下次退出从 1 秒重新算。10 分钟内退出超过 5 次提醒一次，同一个 10 分钟内不重复提醒
+- R2：工具子进程在自己的进程组里跑（`shared/group_process.py`），每 0.1 秒看一次取消；取消或超时时先 SIGTERM 整个组，2 秒后 SIGKILL。取消信号通过 `shared/cancellation.py` 从 agent 循环传到工具，不用改工具的参数。LLM 请求没法中途打断，取消后要等这一轮请求返回（最长是 SDK 的超时）才停
+- R8：`print` 只剩 `config.validate` 退出前的提示；其他改成日志。审计用的 `logs/*.jsonl`（工具调用、对话记录）格式不变
+- R9：自检在启动后另开线程跑，不拖慢收消息。lark-cli 用 `lark-cli auth status --json --verify` 看 bot 和 user 身份；LLM 用主模型发一个 16 token 的请求，能返回就算通过
 - R10：只在模型名以 `claude` 开头时加 `cache_control`（system 一段，加在最后一个工具上）；`LLM_PROMPT_CACHE=0` 可以关掉。OpenAI 兼容的接口不受影响
 
 ### 可维护性

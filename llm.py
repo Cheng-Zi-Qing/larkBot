@@ -11,6 +11,7 @@ import openai
 
 import config
 from shared.errors import InvariantError
+from shared.result import Err, Ok, Result
 
 _MAX_RETRIES = 3
 _BASE_DELAY = 2
@@ -306,6 +307,24 @@ class OpenAIClient:
                 for tc in choice.message.tool_calls
             ]
         return msg
+
+
+PROBE_MAX_TOKENS = 16
+PROBE_FAILED_CODE = "llm.unreachable"
+
+
+def probe() -> Result[None]:
+    try:
+        get_client().chat(
+            messages=[{"role": "user", "content": "ping"}],
+            system="Reply with ok.",
+            tools=[],
+            model=config.LLM_MODEL,
+            max_tokens=PROBE_MAX_TOKENS,
+        )
+    except (anthropic.APIError, openai.APIError) as error:
+        return Err(PROBE_FAILED_CODE, f"{type(error).__name__}: {error}")
+    return Ok(None)
 
 
 _client: AnthropicClient | OpenAIClient | None = None

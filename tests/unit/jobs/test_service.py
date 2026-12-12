@@ -10,6 +10,7 @@ import pytest
 from jobs.model import AlertKind, RunRecord, RunStatus, RunTrigger
 from jobs.service import JobsService
 from jobs.spec import InvalidJobsFile, JobSpec
+from shared import log_context
 from shared.result import Err, Ok
 from tests.builders import T0, build_job, build_run, build_run_at
 from tests.fakes.clock import FakeClock
@@ -1054,3 +1055,14 @@ def test_a_process_spawned_while_closing_begins_is_stopped_and_saved_as_interrup
 
     assert [run.status for run in harness.history.runs] == [RunStatus.INTERRUPTED]
     assert harness.kinds() == []
+
+
+def test_a_run_is_logged_with_its_job_and_run_ids() -> None:
+    harness = build_harness()
+    seen: list[dict[str, str]] = []
+    harness.runner.during_run = lambda: seen.append(dict(log_context.current()))
+
+    run_ok(harness)
+
+    assert seen == [{"jobId": "job-a", "runId": "run-1"}]
+    assert dict(log_context.current()) == {}

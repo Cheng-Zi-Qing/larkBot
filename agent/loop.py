@@ -16,6 +16,7 @@ from agent.executor import execute_round
 from agent.gate import RoundType, build_plan_first_block_results, classify_round
 from agent.planner import PlanDecision, PlanState
 from hooks import HookContext
+from shared import cancellation
 from tools import AUDIT_TOOLS, get_tool_definitions
 
 
@@ -97,6 +98,31 @@ def run(
 
 
 def _agent_loop(
+    request_id: str,
+    chat_id: str,
+    sender_id: str,
+    session_id: str,
+    user_message: str,
+    messages: list[dict],
+    on_progress=None,
+    on_plan=None,
+    cancel_event=None,
+) -> str:
+    with cancellation.bound(cancel_event):
+        return _agent_rounds(
+            request_id,
+            chat_id,
+            sender_id,
+            session_id,
+            user_message,
+            messages,
+            on_progress,
+            on_plan,
+            cancel_event,
+        )
+
+
+def _agent_rounds(
     request_id: str,
     chat_id: str,
     sender_id: str,

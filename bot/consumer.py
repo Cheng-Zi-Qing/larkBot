@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
-import sys
 import threading
 import time
+
+logger = logging.getLogger(__name__)
+
+READY_POLLS = 300
+READY_POLL_SECONDS = 0.1
 
 
 def start_event_consumer() -> subprocess.Popen:
@@ -38,21 +43,25 @@ def start_event_consumer() -> subprocess.Popen:
             line = line.rstrip()
             if "[event] ready" in line:
                 ready = True
-                print("[BOT] Event consumer ready", file=sys.stderr)
+                logger.info("bot.consumer_ready")
             elif "[event] exited" in line:
-                print(f"[BOT] Event consumer exited: {line}", file=sys.stderr)
+                logger.warning("bot.consumer_exit_reported line=%s", line)
             elif line:
-                print(f"[BOT][stderr] {line}", file=sys.stderr)
+                logger.info("bot.consumer_stderr line=%s", line)
 
     stderr_thread = threading.Thread(target=read_stderr, daemon=True)
     stderr_thread.start()
 
-    for _ in range(300):
-        if ready:
-            break
-        time.sleep(0.1)
-    if not ready:
-        raise RuntimeError("Event consumer failed to become ready within 30s")
+    try:
+        for _ in range(READY_POLLS):
+            if ready:
+                break
+            time.sleep(READY_POLL_SECONDS)
+        if not ready:
+            raise RuntimeError("Event consumer failed to become ready within 30s")
+    except BaseException:
+        shutdown_consumer(proc)
+        raise
 
     return proc
 

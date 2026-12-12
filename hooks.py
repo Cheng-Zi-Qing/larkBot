@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 import config
+
+_log = logging.getLogger(__name__)
 
 HOOK_POINTS = [
     "on_message_in",
@@ -113,7 +116,7 @@ def fire(point: str, ctx: HookContext) -> HookResult:
             if result.user_notify:
                 merged.user_notify = result.user_notify
         except Exception as e:
-            print(f"[HOOK] Error in {_name}@{point}: {e}", file=sys.stderr)
+            _log.exception("hooks.hook_failed hook=%s point=%s error=%s", _name, point, e)
     return merged
 
 
@@ -131,9 +134,9 @@ def load_custom_hooks(directory: Path | None = None):
             sys.modules[module_name] = mod
             try:
                 spec.loader.exec_module(mod)
-                print(f"[HOOK] Loaded custom hook: {py_file.name}", file=sys.stderr)
+                _log.info("hooks.custom_loaded file=%s", py_file.name)
             except Exception as e:
-                print(f"[HOOK] Failed to load {py_file.name}: {e}", file=sys.stderr)
+                _log.exception("hooks.custom_load_failed file=%s error=%s", py_file.name, e)
 
 
 def reload_custom_hooks():

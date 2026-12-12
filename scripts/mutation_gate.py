@@ -14,6 +14,7 @@ MODULES = (
     "jobs/interactive_cards.py",
     "shared/confirmation.py",
     "plans/journal.py",
+    "shared/restart_policy.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0

@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterator
 import pytest
 
 import bot.jobs_runtime
+import bot.self_check
 import personas
 from bot.card_actions import CardAction, CardListener
 from tests.unit.plans.test_journal import FakePlanDoc
@@ -34,3 +35,12 @@ def default_persona() -> Iterator[None]:
     personas.switch(personas.DEFAULT_KEY)
     yield
     personas.switch(personas.DEFAULT_KEY)
+
+
+@pytest.fixture(autouse=True)
+def no_real_self_check(monkeypatch: pytest.MonkeyPatch) -> list[Callable[[str], None]]:
+    alerts: list[Callable[[str], None]] = []
+    monkeypatch.setattr(
+        bot.self_check, "start_in_background", lambda *, alert: alerts.append(alert)
+    )
+    return alerts

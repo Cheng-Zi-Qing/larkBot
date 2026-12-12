@@ -24,6 +24,7 @@ from bot import callbacks, commands
 from bot.transport import dedup_check, send_reply
 from plans import journal as plan_journal
 from plans.journal import PlanAnswer, TaskOutcome
+from shared import log_context
 from shared.confirmation import Answer, is_confirmation, parse_confirmation
 from shared.result import Err
 
@@ -150,7 +151,7 @@ def handle_message(event: dict[str, Any]) -> None:
         return
     if not incoming.content or _is_duplicate(incoming, event.get("event_id", "")):
         return
-    with _chat_lock(incoming.chat_id):
+    with _chat_lock(incoming.chat_id), log_context.bound(request_id=incoming.request_id):
         _route(incoming)
 
 
@@ -424,6 +425,26 @@ def _process_message(
     content: str,
     message_id: str,
     cancel_event: threading.Event | None = None,
+) -> None:
+    with log_context.bound(request_id=request_id):
+        _answer(
+            request_id,
+            chat_id,
+            sender_id,
+            content=content,
+            message_id=message_id,
+            cancel_event=cancel_event,
+        )
+
+
+def _answer(
+    request_id: str,
+    chat_id: str,
+    sender_id: str,
+    *,
+    content: str,
+    message_id: str,
+    cancel_event: threading.Event | None,
 ) -> None:
     logger.info(
         "bot.message_received request_id=%s sender_id=%s content=%s",
