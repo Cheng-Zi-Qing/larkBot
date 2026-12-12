@@ -919,3 +919,33 @@ def test_an_interrupted_run_does_not_silence_the_next_real_failure() -> None:
     run_ok(harness)
 
     assert harness.kinds() == [AlertKind.FAILURE]
+
+
+def test_a_crash_looping_bot_still_raises_the_stall_alert() -> None:
+    harness = build_harness(stalled_job(), now=T0)
+    harness.history.save(build_run_at(T0 - 9 * HOUR, run_id="old", status=RunStatus.OK))
+    for offset in (timedelta(0), HOUR, 2 * HOUR):
+        harness.clock.set(T0 + offset)
+        harness = rebuild_after_history(harness)
+        harness.service.check_stalls(harness.clock.now())
+        assert harness.notifier.sent == []
+
+    harness.clock.set(T0 + timedelta(hours=3, minutes=1))
+    harness = rebuild_after_history(harness)
+    harness.service.check_stalls(harness.clock.now())
+
+    assert harness.kinds() == [AlertKind.STALLED]
+
+
+def test_pausing_while_the_bot_is_down_still_restarts_the_clock_on_resume() -> None:
+    harness = build_harness(stalled_job())
+    harness.service.check_stalls(harness.clock.now())
+    harness.service.pause("job-a")
+    harness = rebuild_after_history(harness)
+    harness.service.check_stalls(harness.clock.now())
+    harness.clock.advance(timedelta(hours=10))
+    harness.service.resume("job-a")
+
+    harness.service.check_stalls(harness.clock.now())
+
+    assert harness.notifier.sent == []

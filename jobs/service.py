@@ -45,6 +45,7 @@ DIGEST_WINDOW = timedelta(hours=24)
 HEARTBEAT_KEY = "heartbeat_at"
 LAST_DIGEST_DAY_KEY = "last_digest_day"
 STALL_ALERTED_KEY = "stall_alerted"
+ENABLED_SINCE_KEY = "enabled_since"
 LAST_STARTUP_NOTICE_KEY = "last_startup_notice_at"
 SUPPRESSED_RESTARTS_KEY = "suppressed_restarts"
 INTERRUPTED_KEY = "interrupted_runs"
@@ -85,7 +86,7 @@ class JobsService:
         self._active_groups: dict[str, int] = {}
         self._interrupted_run_ids: set[str] = set()
         self._stall_alerted: set[str] = set(_load_list(state.get(STALL_ALERTED_KEY)))
-        self._enabled_since: dict[str, datetime] = {}
+        self._enabled_since = _load_moments(state.get(ENABLED_SINCE_KEY))
         self._booted_at = clock.now()
         self._previous_activity = _parse_moment(state.get(HEARTBEAT_KEY))
         self._last_beat: datetime | None = None
@@ -180,10 +181,13 @@ class JobsService:
     def check_stalls(self, now: datetime) -> None:
         for job in self._source.current().jobs:
             if not job.enabled:
-                self._enabled_since.pop(job.id, None)
+                self._forget_enabled_since(job.id)
                 self._forget_stall(job.id)
                 continue
-            enabled_since = self._enabled_since.setdefault(job.id, now)
+            enabled_since = self._enabled_since.get(job.id)
+            if enabled_since is None:
+                enabled_since = self._enabled_since[job.id] = now
+                self._save_enabled_since()
             last_success = self._history.last_success_at(job.id)
             alert = decide_stall_alert(
                 job,
@@ -421,6 +425,18 @@ class JobsService:
         interrupted.append(f"{run.job_id} ({run.run_id})")
         self._state.set(INTERRUPTED_KEY, json.dumps(interrupted))
 
+    def _forget_enabled_since(self, job_id: str) -> None:
+        if self._enabled_since.pop(job_id, None) is not None:
+            self._save_enabled_since()
+
+    def _save_enabled_since(self) -> None:
+        self._state.set(
+            ENABLED_SINCE_KEY,
+            json.dumps(
+                {job_id: moment.isoformat() for job_id, moment in self._enabled_since.items()}
+            ),
+        )
+
     def _forget_stall(self, job_id: str) -> None:
         if job_id in self._stall_alerted:
             self._stall_alerted.discard(job_id)
@@ -475,6 +491,11 @@ def _invalid_config_prefix(error: Err) -> str:
     if isinstance(error, InvalidJobsFile) and not error.kept_previous:
         return "jobs.yaml 校验失败，当前没有任何任务在运行："
     return "jobs.yaml 校验失败，继续使用上一份有效配置："
+
+
+def _load_moments(text: str | None) -> dict[str, datetime]:
+    loaded = json.loads(text) if text else {}
+    return {str(job_id): datetime.fromisoformat(moment) for job_id, moment in loaded.items()}
 
 
 def _load_list(text: str | None) -> list[str]:
