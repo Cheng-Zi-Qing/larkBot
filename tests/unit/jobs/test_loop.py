@@ -241,6 +241,9 @@ class FlakySource:
     def set_enabled(self, job_id: str, *, enabled: bool) -> Result[None]:
         return self._inner.set_enabled(job_id, enabled=enabled)
 
+    def remove(self, job_id: str) -> Result[str]:
+        return self._inner.remove(job_id)
+
 
 def test_run_forever_survives_a_failing_tick_and_stops_on_request() -> None:
     world = World(hourly(), now=NINE - MINUTE)

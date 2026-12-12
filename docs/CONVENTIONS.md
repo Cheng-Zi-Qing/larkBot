@@ -32,7 +32,7 @@
 | `make test` | 测试和覆盖率 |
 | `make check` | 格式、lint、类型、测试；Stop hook 跑这个 |
 | `make check-fast FILE=<path>` | 刚编辑的文件的格式、lint、类型；编辑后由 hook 调用 |
-| `make mutate` | 变异测试（`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py`），每个模块分数低于 80% 就失败 |
+| `make mutate` | 变异测试（`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py` `jobs/interactive_cards.py` `jobs/change.py` `shared/confirmation.py`），每个模块分数低于 80% 就失败 |
 | `make verify` | CI 跑这个：`make check` 加 `make mutate` |
 | `make test-dry` / `make test-agent` / `make test-llm` | 手动冒烟脚本（`scripts/`），要真实的 `.env`，不进 CI |
 
@@ -59,7 +59,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 新代码（从 `jobs/` 开始）按分层写：
 
-- 领域：纯函数和值对象（`jobs/spec.py`、`jobs/schedule.py`、`jobs/policy.py`、`jobs/cards.py`），不导入 lark-cli、SQLite、LLM SDK
+- 领域：纯函数和值对象（`jobs/spec.py`、`jobs/schedule.py`、`jobs/policy.py`、`jobs/cards.py`、`jobs/interactive_cards.py`、`jobs/change.py`），不导入 lark-cli、SQLite、LLM SDK
 - 业务：`jobs/service.py`，依赖仓储和网关接口
 - 基础设施：SQLite 仓储、lark-cli 网关，实现业务层的接口；测试用内存 fake
 - `jobs/` 的分层由 import-linter 守住，只能向内依赖：
@@ -69,7 +69,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.process_groups  jobs.healthcheck
 业务      jobs.service
 端口      jobs.ports（Protocol）
-领域      jobs.policy  jobs.views  jobs.cards  jobs.spec  jobs.schedule  jobs.model
+领域      jobs.policy  jobs.views  jobs.interactive_cards  jobs.cards  jobs.spec  jobs.schedule  jobs.model  jobs.change
 ```
 
   `jobs` 和 `shared` 不能导入 `bot`、`tools`、`memory`、`llm`、`agent`、`config` 等；领域层不碰 sqlite3、subprocess、asyncio、dotenv。`jobs.spec` 是外部输入的边界，用 ruamel.yaml 解析 YAML，这是计划里"领域只导入 pydantic 和 apscheduler"的一处偏离。APScheduler 3 没有类型标注，`jobs.schedule` 用 `importlib` 加载 `CronTrigger`，不加 mypy 覆盖
@@ -136,7 +136,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | 集成测试 | `tests/integration/`，真实 SQLite、子进程（echo、sleep、env）、YAML 文件，用 `tmp_path`；不发真实飞书消息 |
 | 部署脚本 | `tests/integration/deploy/`：tmp 里的临时 git 仓库，PATH 前面放假的 uv、lark-cli、launchctl，脚本用 `/bin/bash`（macOS 的 3.2）加 `LANG=en_US.UTF-8` 运行，用 `plutil -lint` 检查渲染出的 plist；旧 bot 进程用测试自己起的假进程；绝不调用真实的 launchctl、ctl.sh，也不用 pkill |
 | 真实飞书冒烟 | 手动清单 `docs/dev/smoke-*.md` |
-| 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
+| 变异分数 | `make mutate`：`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py` `jobs/interactive_cards.py` `jobs/change.py` `shared/confirmation.py` 每个模块按 coding-standards 的 testing.md 阈值执行（闸门脚本里是 80%） |
 | 覆盖率 | 全项目只升不降：`fail_under` 设为当前值（PR 3 后是 51），每个 PR 合入后按实际值上调；新包 `jobs/` `shared/` 按 coding-standards 的 testing.md 阈值执行（PR 2 实际见下，98%） |
 | 性质测试 | 每个领域计算函数、每个状态机至少一条 |
 | 替身 | 只替换系统边界（lark-cli、LLM、时钟），优先 fake |

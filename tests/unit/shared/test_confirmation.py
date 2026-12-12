@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from shared.confirmation import CONFIRM_WORDS, NEGATIONS, TRIMMED, Answer, parse_confirmation
+
+
+@pytest.mark.parametrize("text", ["确认", "好的。", "  OK ", "yes!", "是的", "可以！", "好"])
+def test_a_bare_confirmation_word_confirms(text: str) -> None:
+    assert parse_confirmation(text) is Answer.CONFIRM
+
+
+@pytest.mark.parametrize("text", ["取消", "算了", "不要了。", "别", "不用了", "cancel"])
+def test_a_bare_cancel_word_cancels(text: str) -> None:
+    assert parse_confirmation(text) is Answer.CANCEL
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "先别删",
+        "不确认",
+        "确认一下这个任务是干嘛的",
+        "好的，不过先看看日志",
+        "",
+        "   ",
+        "hello 是什么任务",
+    ],
+)
+def test_anything_else_is_neither(text: str) -> None:
+    assert parse_confirmation(text) is Answer.OTHER
+
+
+@given(
+    st.text(max_size=8),
+    st.sampled_from(NEGATIONS),
+    st.text(max_size=8),
+)
+def test_a_message_with_a_negation_never_confirms(before: str, negation: str, after: str) -> None:
+    assert parse_confirmation(f"{before}{negation}{after}") is not Answer.CONFIRM
+
+
+@given(st.text(max_size=12))
+def test_a_confirmation_is_one_confirmation_word_and_trimmed_marks(text: str) -> None:
+    if parse_confirmation(text) is Answer.CONFIRM:
+        assert text.strip(TRIMMED).lower() in CONFIRM_WORDS
+
+
+@given(st.sampled_from(sorted(CONFIRM_WORDS)), st.text(alphabet="。！? \n", max_size=3))
+def test_trailing_punctuation_does_not_stop_a_confirmation(word: str, marks: str) -> None:
+    assert parse_confirmation(f"{word}{marks}") is Answer.CONFIRM

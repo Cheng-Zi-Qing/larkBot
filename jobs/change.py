@@ -1,0 +1,53 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+
+class ChangeKind(StrEnum):
+    DELETE = "delete"
+    PAUSE = "pause"
+    RESUME = "resume"
+    RUN = "run"
+
+
+class Decision(StrEnum):
+    CONFIRM = "confirm"
+    CANCEL = "cancel"
+
+
+CHANGE_VERBS: dict[ChangeKind, str] = {
+    ChangeKind.DELETE: "删除",
+    ChangeKind.PAUSE: "暂停",
+    ChangeKind.RESUME: "恢复",
+    ChangeKind.RUN: "立即运行",
+}
+OPERATION_KEY = "op"
+JOB_ID_KEY = "job_id"
+PROPOSAL_ID_KEY = "proposal_id"
+
+
+@dataclass(frozen=True)
+class JobChange:
+    kind: ChangeKind
+    job_id: str
+
+    @property
+    def verb(self) -> str:
+        return CHANGE_VERBS[self.kind]
+
+
+@dataclass(frozen=True)
+class AppliedChange:
+    change: JobChange
+    job_name: str
+    summary: str
+    removed_yaml: str | None = None
+
+
+def change_value(change: JobChange) -> dict[str, str]:
+    return {OPERATION_KEY: change.kind.value, JOB_ID_KEY: change.job_id}
+
+
+def decision_value(decision: Decision, proposal_id: str) -> dict[str, str]:
+    return {OPERATION_KEY: decision.value, PROPOSAL_ID_KEY: proposal_id}

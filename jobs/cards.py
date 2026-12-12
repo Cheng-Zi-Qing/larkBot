@@ -44,34 +44,34 @@ def status_label(status: RunStatus) -> str:
 
 def failure_card(*, job: JobSpec, run: RunRecord, streak: int, timezone: str) -> Card:
     subtitle = f"已连续失败 {streak} 次" if streak > 1 else None
-    return _card(
+    return build_card(
         title=f"任务失败：{job.name}",
         template="red",
         subtitle=subtitle,
         elements=[
-            _markdown(_run_facts(run, timezone)),
-            _markdown(_output_block(run.output_tail, FAILURE_REPORT_LINES)),
+            markdown_element(_run_facts(run, timezone)),
+            markdown_element(output_block(run.output_tail, FAILURE_REPORT_LINES)),
         ],
     )
 
 
 def success_card(*, job: JobSpec, run: RunRecord, timezone: str) -> Card:
-    return _card(
+    return build_card(
         title=f"运行报告：{job.name}",
         template="green",
         elements=[
-            _markdown(_run_facts(run, timezone)),
-            _markdown(_output_block(run.output_tail, SUCCESS_REPORT_LINES)),
+            markdown_element(_run_facts(run, timezone)),
+            markdown_element(output_block(run.output_tail, SUCCESS_REPORT_LINES)),
         ],
     )
 
 
 def recovery_card(*, job: JobSpec, run: RunRecord, downtime: timedelta, timezone: str) -> Card:
-    return _card(
+    return build_card(
         title=f"已恢复：{job.name}",
         template="green",
         elements=[
-            _markdown(
+            markdown_element(
                 f"**中断时长** {downtime}\n**恢复于** {format_local(run.finished_at, timezone)}"
             )
         ],
@@ -79,11 +79,11 @@ def recovery_card(*, job: JobSpec, run: RunRecord, downtime: timedelta, timezone
 
 
 def overlap_card(*, job: JobSpec, run: RunRecord, timezone: str) -> Card:
-    return _card(
+    return build_card(
         title=f"已跳过：{job.name}",
         template="orange",
         elements=[
-            _markdown(
+            markdown_element(
                 f"上一次还没跑完，{format_local(run.scheduled_at, timezone)} 这次触发已跳过\n"
                 f"**run_id** `{run.run_id}`"
             )
@@ -92,12 +92,12 @@ def overlap_card(*, job: JobSpec, run: RunRecord, timezone: str) -> Card:
 
 
 def stall_card(*, job: JobSpec, last_success_at: datetime, timezone: str) -> Card:
-    return _card(
+    return build_card(
         title=f"疑似停摆：{job.name}",
         template="orange",
         elements=[
-            _markdown(
-                f"**{_escape(job.name)}** 已超过 {job.expect_success_within} 没有成功运行\n"
+            markdown_element(
+                f"**{escape_markdown(job.name)}** 已超过 {job.expect_success_within} 没有成功运行\n"
                 f"**上次成功** {format_local(last_success_at, timezone)}"
             )
         ],
@@ -112,10 +112,14 @@ def digest_card(
     stalled_job_ids: frozenset[str],
 ) -> Card:
     lines = [_digest_line(job, runs_24h, stalled_job_ids) for job in jobs] or [NO_JOBS_TEXT]
-    return _card(
+    return build_card(
         title=f"日报 {now.date().isoformat()}",
         template="orange" if _has_trouble(jobs, runs_24h, stalled_job_ids) else "green",
-        elements=[_markdown(_digest_summary(jobs, runs_24h)), _hr(), _markdown("\n".join(lines))],
+        elements=[
+            markdown_element(_digest_summary(jobs, runs_24h)),
+            hr_element(),
+            markdown_element("\n".join(lines)),
+        ],
     )
 
 
@@ -129,39 +133,42 @@ def startup_card(
     timezone: str,
 ) -> Card:
     last_stop = format_local(last_stop_at, timezone) if last_stop_at else "首次启动"
-    sections = [f"**版本** {_escape(version)}\n**上次退出** {last_stop}"]
+    sections = [f"**版本** {escape_markdown(version)}\n**上次退出** {last_stop}"]
     if missed:
         sections.append(
             "**停机期间错过的任务**\n"
             + "\n".join(
-                f"- {_escape(run.job_id)} 计划于 {format_local(run.scheduled_at, timezone)}"
+                f"- {escape_markdown(run.job_id)} 计划于 {format_local(run.scheduled_at, timezone)}"
                 for run in missed
             )
         )
     if interrupted:
         sections.append(
             "**退出或重启时中断的任务**\n"
-            + "\n".join(f"- {_escape(entry)}" for entry in interrupted)
+            + "\n".join(f"- {escape_markdown(entry)}" for entry in interrupted)
         )
     if restarts:
         sections.append(f"期间重启 {restarts} 次")
-    return _card(
+    return build_card(
         title="larkBot 已启动",
         template="orange" if missed or interrupted else "turquoise",
-        elements=[_markdown(section) for section in sections],
+        elements=[markdown_element(section) for section in sections],
     )
 
 
 def config_invalid_card(*, message: str, kept_previous: bool) -> Card:
     consequence = "继续使用上一份有效配置。" if kept_previous else "当前没有任何任务在运行。"
-    return _card(
+    return build_card(
         title="jobs.yaml 校验失败",
         template="red",
-        elements=[_markdown(consequence), _markdown(_code_block(message[:OUTPUT_CHARS_IN_CARD]))],
+        elements=[
+            markdown_element(consequence),
+            markdown_element(code_block(message[:OUTPUT_CHARS_IN_CARD])),
+        ],
     )
 
 
-def _card(
+def build_card(
     *, title: str, template: Template, elements: list[Card], subtitle: str | None = None
 ) -> Card:
     header: Card = {"title": {"tag": "plain_text", "content": title}, "template": template}
@@ -170,15 +177,15 @@ def _card(
     return {"schema": "2.0", "header": header, "body": {"elements": elements}}
 
 
-def _markdown(content: str) -> Card:
+def markdown_element(content: str) -> Card:
     return {"tag": "markdown", "content": content}
 
 
-def _hr() -> Card:
+def hr_element() -> Card:
     return {"tag": "hr"}
 
 
-def _escape(text: str) -> str:
+def escape_markdown(text: str) -> str:
     return "".join(MARKDOWN_ESCAPES.get(char, char) for char in text)
 
 
@@ -190,12 +197,12 @@ def _run_facts(run: RunRecord, timezone: str) -> str:
     )
 
 
-def _output_block(output: str, max_lines: int) -> str:
+def output_block(output: str, max_lines: int) -> str:
     tail = "\n".join(output.splitlines()[-max_lines:])[-OUTPUT_CHARS_IN_CARD:]
-    return f"**输出末尾**\n{_code_block(tail or '（没有输出）')}"
+    return f"**输出末尾**\n{code_block(tail or '（没有输出）')}"
 
 
-def _code_block(text: str) -> str:
+def code_block(text: str) -> str:
     safe = text
     while FENCE in safe:
         safe = safe.replace(FENCE, SPLIT_FENCE)
@@ -209,20 +216,20 @@ def _digest_summary(jobs: Sequence[JobSpec], runs: Sequence[RunRecord]) -> str:
 
 
 def _digest_line(job: JobSpec, runs: Sequence[RunRecord], stalled_job_ids: frozenset[str]) -> str:
-    name = f"**{_escape(job.name)}**"
+    name = f"**{escape_markdown(job.name)}**"
     if not job.enabled:
         return f"{name} <font color='grey'>已暂停</font>"
     own = [run for run in runs if run.job_id == job.id]
     succeeded = sum(1 for run in own if run.status is RunStatus.OK)
     failed = sum(1 for run in own if run.is_failure)
     failed_text = f"失败 {failed} 次"
-    parts = [f"成功 {succeeded} 次", _red(failed_text) if failed else failed_text]
+    parts = [f"成功 {succeeded} 次", red(failed_text) if failed else failed_text]
     if job.id in stalled_job_ids:
         parts.append("<font color='orange'>疑似停摆</font>")
     return f"{name} " + " · ".join(parts)
 
 
-def _red(text: str) -> str:
+def red(text: str) -> str:
     return f"<font color='red'>{text}</font>"
 
 

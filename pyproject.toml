@@ -162,17 +162,26 @@ layers = [
     "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.process_groups | jobs.healthcheck",
     "jobs.service",
     "jobs.ports",
-    "jobs.policy | jobs.views",
+    "jobs.policy | jobs.views | jobs.interactive_cards",
     "jobs.cards",
     "jobs.spec",
     "jobs.schedule",
-    "jobs.model",
+    "jobs.model | jobs.change",
 ]
 
 [[tool.importlinter.contracts]]
 name = "jobs domain does not touch infrastructure"
 type = "forbidden"
-source_modules = ["jobs.spec", "jobs.schedule", "jobs.policy", "jobs.model", "jobs.views", "jobs.cards"]
+source_modules = [
+    "jobs.spec",
+    "jobs.schedule",
+    "jobs.policy",
+    "jobs.model",
+    "jobs.views",
+    "jobs.cards",
+    "jobs.interactive_cards",
+    "jobs.change",
+]
 forbidden_modules = [
     "jobs.service",
     "jobs.ports",
@@ -241,6 +250,15 @@ source_modules = ["shared"]
 forbidden_modules = ["jobs"]
 
 [tool.mutmut]
-source_paths = ["jobs/policy.py", "jobs/schedule.py", "jobs/spec.py", "jobs/service.py", "jobs/cards.py"]
-pytest_add_cli_args_test_selection = ["tests/unit/jobs/"]
+source_paths = [
+    "jobs/policy.py",
+    "jobs/schedule.py",
+    "jobs/spec.py",
+    "jobs/service.py",
+    "jobs/cards.py",
+    "jobs/interactive_cards.py",
+    "jobs/change.py",
+    "shared/confirmation.py",
+]
+pytest_add_cli_args_test_selection = ["tests/unit/jobs/", "tests/unit/shared/"]
 also_copy = ["jobs/", "shared/", "tests/", "config.py", "bot/", "pyproject.toml"]
