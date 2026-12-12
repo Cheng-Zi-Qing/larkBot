@@ -24,7 +24,7 @@ from jobs.ports import (
     RunHistory,
     StateStore,
 )
-from jobs.spec import JobSpec
+from jobs.spec import InvalidJobsFile, JobSpec
 from jobs.views import render_job_detail, render_job_list, render_run_output
 from shared.result import Err, Ok, Result
 
@@ -223,7 +223,7 @@ class JobsService:
             Alert(
                 kind=AlertKind.CONFIG_INVALID,
                 job_id=None,
-                text=f"jobs.yaml 校验失败，继续使用上一份有效配置：{error.message}",
+                text=f"{_invalid_config_prefix(error)}{error.message}",
                 idempotency_key=f"config_invalid:{self._clock.now().isoformat()}",
             )
         )
@@ -450,6 +450,12 @@ def _effective_job(job: JobSpec, trigger: RunTrigger) -> JobSpec:
         update={"on_success": True, "on_failure": True, "repeat_every": 1}
     )
     return job.model_copy(update={"notify": notify})
+
+
+def _invalid_config_prefix(error: Err) -> str:
+    if isinstance(error, InvalidJobsFile) and not error.kept_previous:
+        return "jobs.yaml 校验失败，当前没有任何任务在运行："
+    return "jobs.yaml 校验失败，继续使用上一份有效配置："
 
 
 def _load_list(text: str | None) -> list[str]:

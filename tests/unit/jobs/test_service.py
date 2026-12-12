@@ -9,7 +9,7 @@ import pytest
 
 from jobs.model import AlertKind, RunStatus, RunTrigger
 from jobs.service import JobsService
-from jobs.spec import JobSpec
+from jobs.spec import InvalidJobsFile, JobSpec
 from shared.result import Err, Ok
 from tests.builders import T0, build_job, build_run, build_run_at
 from tests.fakes.clock import FakeClock
@@ -837,3 +837,21 @@ def test_a_stall_alert_is_not_repeated_after_a_restart() -> None:
     restarted.service.check_stalls(restarted.clock.now())
 
     assert harness.kinds() == [AlertKind.STALLED]
+
+
+def test_invalid_config_notice_says_the_previous_config_is_kept() -> None:
+    harness = build_harness()
+
+    harness.service.report_invalid_config(InvalidJobsFile("jobs.invalid_spec", "bad", True))
+
+    assert "继续使用上一份有效配置" in harness.notifier.sent[0].text
+
+
+def test_invalid_config_notice_at_startup_says_no_jobs_are_running() -> None:
+    harness = build_harness()
+
+    harness.service.report_invalid_config(InvalidJobsFile("jobs.invalid_spec", "bad", False))
+
+    text = harness.notifier.sent[0].text
+    assert "当前没有任何任务在运行" in text
+    assert "继续使用" not in text

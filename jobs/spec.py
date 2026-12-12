@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -106,6 +107,11 @@ class JobsFile(BaseModel):
                 raise ValueError(f"任务 id 重复: {job.id}")
             seen.add(job.id)
         return self
+
+
+@dataclass(frozen=True)
+class InvalidJobsFile(Err):
+    kept_previous: bool = False
 
 
 def parse_jobs_file(text: str) -> Result[JobsFile]:

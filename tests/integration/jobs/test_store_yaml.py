@@ -176,3 +176,38 @@ def test_set_enabled_keeps_the_file_permissions(tmp_path: Path) -> None:
     store.set_enabled("alpha", enabled=False)
 
     assert path.stat().st_mode & 0o777 == 0o640
+
+
+def test_emptying_a_file_that_had_jobs_is_reported_and_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, errors = build_store(path)
+    store.current()
+
+    write(path, "", mtime=2_000_000_000)
+
+    assert [job.id for job in store.current().jobs] == ["alpha", "beta"]
+    assert store.current().jobs[0].id == "alpha"
+    assert [error.code for error in errors] == ["jobs.empty_file"]
+
+
+def test_an_empty_file_without_a_previous_config_is_just_no_jobs(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, "", mtime=1_000_000_000)
+    store, errors = build_store(path)
+
+    assert store.current().jobs == ()
+    assert errors == []
+
+
+def test_errors_say_whether_a_previous_config_is_still_in_use(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, INVALID, mtime=1_000_000_000)
+    store, errors = build_store(path)
+    store.current()
+    write(path, VALID, mtime=2_000_000_000)
+    store.current()
+    write(path, INVALID, mtime=3_000_000_000)
+    store.current()
+
+    assert [getattr(error, "kept_previous", None) for error in errors] == [False, True]

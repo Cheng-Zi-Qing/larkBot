@@ -10,7 +10,7 @@ from pathlib import Path
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
-from jobs.spec import JobsFile, parse_jobs_file
+from jobs.spec import InvalidJobsFile, JobsFile, parse_jobs_file
 from shared.result import Err, Ok, Result
 
 MAPPING_INDENT = 2
@@ -24,6 +24,7 @@ class YamlJobsStore:
         self._on_invalid = on_invalid
         self._lock = threading.Lock()
         self._loaded = JobsFile()
+        self._has_loaded = False
         self._seen_signature: tuple[int, int] | None = None
 
     def current(self) -> JobsFile:
@@ -44,11 +45,17 @@ class YamlJobsStore:
         if signature == self._seen_signature:
             return self._loaded
         self._seen_signature = signature
-        parsed = parse_jobs_file(self._path.read_text(encoding="utf-8"))
+        text = self._path.read_text(encoding="utf-8")
+        parsed = parse_jobs_file(text)
+        if isinstance(parsed, Ok) and not text.strip() and self._loaded.jobs:
+            parsed = Err("jobs.empty_file", "jobs.yaml 变成了空文件")
         if isinstance(parsed, Err):
-            self._on_invalid(parsed)
+            self._on_invalid(
+                InvalidJobsFile(parsed.code, parsed.message, kept_previous=self._has_loaded)
+            )
         else:
             self._loaded = parsed.value
+            self._has_loaded = True
         return self._loaded
 
     def _write_enabled(self, job_id: str, *, enabled: bool) -> Result[None]:
