@@ -34,6 +34,7 @@ from jobs.ports import (
 )
 from jobs.spec import InvalidJobsFile, JobSpec
 from jobs.views import render_job_detail, render_job_list, render_run_output
+from shared.errors import InvariantError
 from shared.result import Err, Ok, Result
 
 logger = logging.getLogger(__name__)
@@ -416,6 +417,10 @@ class JobsService:
         now = self._clock.now()
         with self._lock:
             self._active_groups[run_id] = group_id
+            if self._closing:
+                self._interrupted_run_ids.add(run_id)
+        if self._closing:
+            raise InvariantError(CLOSING_MESSAGE)
         self._history.save_running(
             RunRecord(
                 run_id=run_id,

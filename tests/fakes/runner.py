@@ -14,6 +14,7 @@ FAKE_PROCESS_GROUP_BASE = 5000
 class ScriptedCommandRunner:
     def __init__(self, clock: FakeClock) -> None:
         self._clock = clock
+        self.before_start: Callable[[], None] = lambda: None
         self.during_run: Callable[[], None] = lambda: None
         self.error: Exception | None = None
         self._outcomes: deque[tuple[RunStatus, str]] = deque()
@@ -32,6 +33,7 @@ class ScriptedCommandRunner:
         on_start: Callable[[int], None],
     ) -> RunRecord:
         self.calls.append((job.id, run_id, trigger))
+        self.before_start()
         on_start(FAKE_PROCESS_GROUP_BASE + len(self.calls))
         self.during_run()
         if self.error is not None:

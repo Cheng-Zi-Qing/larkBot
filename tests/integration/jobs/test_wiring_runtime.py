@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import threading
 import time
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -225,3 +226,46 @@ def _group_gone(group_id: int) -> bool:
     except ProcessLookupError:
         return True
     return False
+
+
+TWO_SLEEPERS_YAML = """\
+timezone: UTC
+jobs:
+  - id: first
+    name: First
+    type: command
+    schedule: "0 3 1 1 *"
+    shell: "sleep 60"
+    timeout: 5m
+  - id: second
+    name: Second
+    type: command
+    schedule: "0 3 1 1 *"
+    shell: "sleep 61"
+    timeout: 5m
+"""
+
+
+def test_shutdown_with_a_queued_job_never_starts_it(tmp_path: Path) -> None:
+    settings = replace(build_settings(tmp_path), max_workers=1)
+    settings.jobs_file.write_text(TWO_SLEEPERS_YAML, encoding="utf-8")
+    runtime = start(
+        settings,
+        notifier=RecordingNotifier(),
+        clock=SystemClock(),
+        boot_id=lambda: "boot-1",
+        process_start=PsStartTime().start_time,
+        version="1",
+        parent_env={"PATH": "/usr/bin:/bin"},
+    )
+    assert isinstance(runtime.service.run_now("first"), Ok)
+    assert isinstance(runtime.service.run_now("second"), Ok)
+    observer = SqliteRunHistory(settings.db_path)
+    assert wait_until(lambda: len(observer.running_runs()) == 1)
+    begun = time.monotonic()
+
+    runtime.shutdown()
+
+    assert time.monotonic() - begun < 8
+    assert observer.recent("second", limit=5) == []
+    assert [run.status for run in observer.recent("first", limit=5)] == [RunStatus.INTERRUPTED]

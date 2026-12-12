@@ -39,10 +39,12 @@ class RunningJobs:
     executor: ThreadPoolExecutor
 
     def shutdown(self) -> None:
+        self.service.begin_closing()
         self.stop.set()
-        self.thread.join(SHUTDOWN_JOIN_SECONDS)
+        self.executor.shutdown(wait=False, cancel_futures=True)
         self.service.interrupt_running()
-        self.executor.shutdown(wait=True, cancel_futures=True)
+        self.thread.join(SHUTDOWN_JOIN_SECONDS)
+        self.executor.shutdown(wait=True)
 
 
 class _InvalidConfigRelay:

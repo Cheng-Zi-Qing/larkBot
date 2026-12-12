@@ -1044,3 +1044,13 @@ def test_a_claimed_task_that_starts_after_closing_does_not_run() -> None:
 
     assert harness.runner.calls == []
     assert harness.history.runs == []
+
+
+def test_a_process_spawned_while_closing_begins_is_stopped_and_saved_as_interrupted() -> None:
+    harness = build_harness()
+    harness.runner.before_start = harness.service.begin_closing
+
+    harness.service.run_job("job-a", trigger=RunTrigger.SCHEDULE, scheduled_at=T0)
+
+    assert [run.status for run in harness.history.runs] == [RunStatus.INTERRUPTED]
+    assert harness.kinds() == []
