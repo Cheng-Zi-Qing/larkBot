@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import logging
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from jobs.model import RunStatus, RunTrigger
+from jobs.ports import Clock, JobsSource, RunHistory
+from jobs.schedule import Schedule, next_fire
+from jobs.service import JobsService
+from jobs.spec import JobSpec
+
+logger = logging.getLogger(__name__)
+
+TICK_SECONDS = 15.0
+MISFIRE_GRACE = timedelta(minutes=10)
+
+
+@dataclass(frozen=True)
+class _Cursor:
+    schedule: Schedule
+    due: datetime
+
+
+class SchedulerLoop:
+    def __init__(
+        self,
+        *,
+        source: JobsSource,
+        history: RunHistory,
+        service: JobsService,
+        clock: Clock,
+        submit: Callable[[Callable[[], object]], object],
+        tick_seconds: float = TICK_SECONDS,
+    ) -> None:
+        self._source = source
+        self._history = history
+        self._service = service
+        self._clock = clock
+        self._submit = submit
+        self._tick_seconds = tick_seconds
+        self._cursors: dict[str, _Cursor] = {}
+        self._first_tick_done = False
+
+    def tick(self, now: datetime) -> None:
+        jobs_file = self._source.current()
+        active = [job for job in jobs_file.jobs if job.enabled]
+        self._cursors = {job.id: self._cursors[job.id] for job in active if job.id in self._cursors}
+        for job in active:
+            self._advance(job, now=now, timezone=jobs_file.timezone)
+        self._first_tick_done = True
+        self._service.check_stalls(now)
+        self._service.maybe_send_digest(now)
+
+    def run_forever(self, stop: threading.Event) -> None:
+        while not stop.is_set():
+            try:
+                self.tick(self._clock.now())
+            except Exception:
+                logger.exception("jobs.tick_failed")
+            stop.wait(self._tick_seconds)
+
+    def _advance(self, job: JobSpec, *, now: datetime, timezone: str) -> None:
+        cursor = self._cursors.get(job.id)
+        if cursor is None or cursor.schedule != job.schedule:
+            cursor = self._start_cursor(job, now=now, timezone=timezone)
+        last_due: datetime | None = None
+        while cursor.due <= now:
+            last_due = cursor.due
+            cursor = _Cursor(
+                job.schedule, next_fire(job.schedule, after=cursor.due, timezone=timezone)
+            )
+        self._cursors[job.id] = cursor
+        if last_due is not None:
+            self._fire(job, due=last_due, now=now)
+
+    def _start_cursor(self, job: JobSpec, *, now: datetime, timezone: str) -> _Cursor:
+        last_scheduled = None if self._first_tick_done else self._history.last_scheduled_at(job.id)
+        base = last_scheduled or now
+        return _Cursor(job.schedule, next_fire(job.schedule, after=base, timezone=timezone))
+
+    def _fire(self, job: JobSpec, *, due: datetime, now: datetime) -> None:
+        if self._service.is_running(job.id):
+            self._service.record_skip(job, status=RunStatus.SKIPPED_OVERLAP, scheduled_at=due)
+        elif now - due <= MISFIRE_GRACE:
+            lateness = now - due
+            trigger = (
+                RunTrigger.CATCHUP
+                if lateness > timedelta(seconds=self._tick_seconds)
+                else RunTrigger.SCHEDULE
+            )
+            self._submit(lambda: self._service.run_job(job.id, trigger=trigger, scheduled_at=due))
+        else:
+            self._service.record_skip(job, status=RunStatus.MISSED, scheduled_at=due)
