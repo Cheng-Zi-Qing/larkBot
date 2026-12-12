@@ -166,6 +166,8 @@ TOOL_TIMEOUT = int(os.getenv("TOOL_TIMEOUT", "30"))
 MAX_RETRIES = int(os.getenv("MAX_RETRIES", "1"))
 MAX_AGENT_ROUNDS = int(os.getenv("MAX_AGENT_ROUNDS", "15"))
 HOOKS_CUSTOM_DIR = Path(os.getenv("HOOKS_CUSTOM_DIR", "./hooks_custom"))
+TOOLS_CUSTOM_DIR = Path(os.getenv("TOOLS_CUSTOM_DIR", "./tools_custom"))
+PERSONA_RULES_FILE = Path(os.getenv("PERSONA_RULES_FILE", "./personas_custom/rules.md"))
 
 # --- Web Search ---
 TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "")

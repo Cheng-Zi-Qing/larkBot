@@ -25,9 +25,11 @@ def main():
     from bot.jobs_runtime import install_sigterm_handler, start_jobs_runtime
     from bot.router import _executor, shutdown
     from bot.router import handle_message as _handle
+    from extensions import load_custom_tools
 
     config.validate()
     hooks.load_custom_hooks()
+    load_custom_tools(config.TOOLS_CUSTOM_DIR)
     install_sigterm_handler()
     jobs_runtime = None
     proc = None

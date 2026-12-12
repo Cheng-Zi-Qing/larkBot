@@ -88,6 +88,8 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.record_failed` | 写运行记录或发提醒时抛异常；随后尽力补发一条 crashed 提醒 |
 | `jobs.report_failed` | 补发的 crashed 提醒也失败了；只记日志 |
 | `jobs.alert_send_failed` | 提醒发送失败（带 kind 和错误码），不影响运行记录 |
+| `bot.custom_tool_failed` | `tools_custom/` 里的某个模块加载失败，已跳过，bot 照常启动（带 `module_file`） |
+| `bot.persona_rules_failed` | `PERSONA_RULES_FILE` 存在但读不出来，按没有处理 |
 
 ## 错误码
 

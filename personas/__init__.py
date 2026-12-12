@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from typing import Optional
 
+import config
+from extensions import load_persona_rules
+
 from . import analyst, assistant, ops, pm, reviewer
 from .base import BASE_RULES, PersonaDef
 
@@ -40,6 +43,10 @@ def build_system_prompt(key: str, workflow_context: str = "") -> str:
             parts.append(f"\n[可借用的{up.name}框架] " + "；".join(up.thinking_frameworks[:3]))
 
     parts.append(f"\n{BASE_RULES}")
+
+    custom_rules = load_persona_rules(config.PERSONA_RULES_FILE)
+    if custom_rules:
+        parts.append(f"\n{custom_rules}")
 
     if workflow_context:
         parts.append(f"\n{workflow_context}")
