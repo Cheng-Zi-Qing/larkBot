@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from enum import Enum
 
-from agent.planner import PlanState, _user_pre_confirmed
+from agent.approvals import call_signature
+from agent.planner import PlanState
 from tools import AUDIT_TOOLS, TOOL_REGISTRY
 
 
@@ -25,7 +26,7 @@ def _is_read_only(tool_name: str) -> bool:
 def classify_round(
     tool_calls: list,
     plan_state: PlanState,
-    confirmed_tools: set[str],
+    approved_calls: set[str],
     messages: list[dict],
 ) -> RoundType:
     """
@@ -35,7 +36,7 @@ def classify_round(
     1. PLAN_SUBMIT — submit_plan present and plan not yet confirmed
     2. PLAN_FIRST_BLOCK — no confirmed plan and non-read-only tools present,
        OR already executed 2+ tool rounds without a plan (even read-only)
-    3. HITL_PAUSE — audit tool present and not pre-confirmed
+    3. HITL_PAUSE — an audit tool call the owner has not approved for these exact arguments
     4. TOOL_EXEC — default
     """
     has_plan_call = any(tc.name == "submit_plan" for tc in tool_calls)
@@ -56,15 +57,17 @@ def classify_round(
     if plan_is_new and not has_plan_call and non_plan_calls and plan_state.step_counter >= 2:
         return RoundType.PLAN_FIRST_BLOCK
 
-    # Priority 3: audit tool present and not pre-confirmed
-    has_unconfirmed_audit = any(
-        tc.name in AUDIT_TOOLS and tc.name not in confirmed_tools for tc in tool_calls
-    )
-    if has_unconfirmed_audit and not _user_pre_confirmed(messages):
+    if any(needs_approval(tc, approved_calls) for tc in tool_calls):
         return RoundType.HITL_PAUSE
 
     # Priority 4: normal execution
     return RoundType.TOOL_EXEC
+
+
+def needs_approval(tool_call, approved_calls: set[str]) -> bool:
+    if tool_call.name not in AUDIT_TOOLS:
+        return False
+    return call_signature(tool_call.name, tool_call.input) not in approved_calls
 
 
 def build_plan_first_block_results(tool_calls: list) -> list[dict]:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import memory
+from agent.approvals import call_signature
 from tools import AUDIT_TOOLS, execute_tool
 
 
@@ -20,7 +21,7 @@ def execute_round(
     chat_id: str,
     sender_id: str,
     tool_calls: list,
-    confirmed_tools: set[str],
+    approved_calls: set[str],
     messages: list[dict],
     fail_counts: dict[str, int],
     step_counter: int,
@@ -55,9 +56,8 @@ def execute_round(
         result.tool_outputs.append(tool_result.output)
         result.tool_successes.append(tool_result.success)
 
-        # Mark tool as confirmed after successful execution
         if tc.name in AUDIT_TOOLS and tool_result.success:
-            confirmed_tools.add(tc.name)
+            approved_calls.discard(call_signature(tc.name, tc.input))
 
         output = tool_result.output
         if not tool_result.success:

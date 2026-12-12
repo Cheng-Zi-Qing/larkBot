@@ -4,7 +4,14 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from shared.confirmation import CONFIRM_WORDS, NEGATIONS, TRIMMED, Answer, parse_confirmation
+from shared.confirmation import (
+    CONFIRM_WORDS,
+    NEGATIONS,
+    TRIMMED,
+    Answer,
+    is_confirmation,
+    parse_confirmation,
+)
 
 
 @pytest.mark.parametrize("text", ["确认", "好的。", "  OK ", "yes!", "是的", "可以！", "好"])
@@ -66,3 +73,32 @@ def test_a_strict_confirmation_ignores_casual_agreement(text: str) -> None:
 
 def test_cancel_words_cancel_in_strict_mode_too() -> None:
     assert parse_confirmation("算了", strict=True) is Answer.CANCEL
+
+
+@pytest.mark.parametrize("text", ["好的，执行吧", "确认。开始", "ok go", "执行", "继续吧！"])
+def test_a_reply_of_only_confirmation_words_is_a_confirmation(text: str) -> None:
+    assert is_confirmation(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["先别执行", "好的，不过先看看日志", "执行，但是别删", "没问题", "", "，。", "执行一下这个吗"],
+)
+def test_a_reply_with_anything_else_is_not_a_confirmation(text: str) -> None:
+    assert not is_confirmation(text)
+
+
+@given(
+    st.text(max_size=8),
+    st.sampled_from(NEGATIONS),
+    st.text(max_size=8),
+)
+def test_a_reply_with_a_negation_is_never_a_confirmation(
+    before: str, negation: str, after: str
+) -> None:
+    assert not is_confirmation(f"{before}{negation}{after}")
+
+
+@given(st.lists(st.sampled_from(sorted(CONFIRM_WORDS)), min_size=1, max_size=3))
+def test_confirmation_words_joined_by_commas_confirm(words: list[str]) -> None:
+    assert is_confirmation("，".join(words))

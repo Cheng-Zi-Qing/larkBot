@@ -16,17 +16,28 @@ import logger as error_log
 import personas
 from agent.planner import (
     _CONFIRM_REQUEST_MARKERS,
-    _persisted_plans,
-    _plans_lock,
+    approve_pending,
+    awaits_answer,
     clear_persisted_plan,
 )
 from bot import callbacks, commands
 from bot.transport import dedup_check, send_reply
 from plans import journal as plan_journal
 from plans.journal import PlanAnswer, TaskOutcome
+from shared.confirmation import Answer, is_confirmation, parse_confirmation
 
-_CONFIRM_KEYWORDS = ("执行", "确认", "好的", "可以", "继续", "没问题", "ok", "yes", "go")
-_CANCEL_KEYWORDS = ("取消", "算了", "不要了", "不用了", "不做了", "重来", "cancel", "stop")
+_CANCEL_KEYWORDS = (
+    "取消",
+    "算了",
+    "不要了",
+    "不用了",
+    "不做了",
+    "重来",
+    "先别",
+    "别执行",
+    "cancel",
+    "stop",
+)
 INTENTS = ("cancel", "supplement", "confirm", "status", "new_task")
 FALLBACK_INTENT = "new_task"
 INTENT_MAX_TOKENS = 10
@@ -76,9 +87,20 @@ class _Incoming:
     message_id: str
 
 
+ROUTING_WORKERS = 2
+TASK_WORKERS = 4
+
 _active_tasks: dict[str, _ChatTask] = {}
 _tasks_lock = threading.Lock()
-_executor = ThreadPoolExecutor(max_workers=4)
+_chat_locks: dict[str, threading.RLock] = {}
+_chat_locks_guard = threading.Lock()
+_executor = ThreadPoolExecutor(max_workers=ROUTING_WORKERS, thread_name_prefix="route")
+_task_executor = ThreadPoolExecutor(max_workers=TASK_WORKERS, thread_name_prefix="task")
+
+
+def _chat_lock(chat_id: str) -> threading.RLock:
+    with _chat_locks_guard:
+        return _chat_locks.setdefault(chat_id, threading.RLock())
 
 
 def classify_intent(old_message: str, new_message: str) -> str:
@@ -124,6 +146,11 @@ def handle_message(event: dict[str, Any]) -> None:
         return
     if not incoming.content or _is_duplicate(incoming, event.get("event_id", "")):
         return
+    with _chat_lock(incoming.chat_id):
+        _route(incoming)
+
+
+def _route(incoming: _Incoming) -> None:
     if incoming.content.startswith("/"):
         _handle_command(incoming)
         return
@@ -261,20 +288,17 @@ _WHILE_RUNNING: dict[str, Callable[[_Incoming, _ChatTask], None]] = {
 
 
 def _plan_awaits_answer(chat_id: str) -> bool:
-    with _plans_lock:
-        pending = _persisted_plans.get(chat_id)
-        return isinstance(pending, dict) and not pending.get("confirmed", True)
+    return awaits_answer(chat_id)
 
 
 def _answer_plan(incoming: _Incoming) -> None:
     lowered = incoming.content.strip().lower()
-    if any(keyword in lowered for keyword in _CONFIRM_KEYWORDS):
-        with _plans_lock:
-            if incoming.chat_id in _persisted_plans:
-                _persisted_plans[incoming.chat_id]["confirmed"] = True
+    answer = parse_confirmation(incoming.content)
+    if is_confirmation(incoming.content):
+        approve_pending(incoming.chat_id)
         _record_answer(incoming.chat_id, PlanAnswer.CONFIRMED)
         _start(incoming, incoming.content, clear_history=False)
-    elif any(keyword in lowered for keyword in _CANCEL_KEYWORDS):
+    elif answer is Answer.CANCEL or any(keyword in lowered for keyword in _CANCEL_KEYWORDS):
         _record_answer(incoming.chat_id, PlanAnswer.CANCELLED)
         clear_persisted_plan(incoming.chat_id)
         agent.history.pop(incoming.chat_id, None)
@@ -348,7 +372,7 @@ def _run_task(
                 if _active_tasks.get(chat_id) is task:
                     del _active_tasks[chat_id]
 
-    _executor.submit(execute)
+    _task_executor.submit(execute)
 
 
 def _process_message(
@@ -448,3 +472,4 @@ def _failure_reply(error: Exception) -> str:
 
 def shutdown() -> None:
     _executor.shutdown(wait=False)
+    _task_executor.shutdown(wait=False)
