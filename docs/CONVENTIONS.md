@@ -92,6 +92,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.report_failed` | 补发的 crashed 提醒也失败了；只记日志 |
 | `jobs.alert_send_failed` | 提醒发送失败（带 kind 和错误码），不影响运行记录 |
 | `jobs.healthcheck_failed` | 向 `HEALTHCHECK_URL` 的 ping 失败或超时（10 秒），只记日志，不影响调度 |
+| `bot.shutdown_step_failed` | 退出时某一步（停任务、关线程池、停 consumer）抛了异常；其余步骤照常执行，最后重新抛出第一个异常 |
 | `bot.custom_tool_failed` | `tools_custom/` 里的某个模块加载失败，已跳过，bot 照常启动（带 `module_file`） |
 | `bot.persona_rules_failed` | `PERSONA_RULES_FILE` 存在但读不出来，按没有处理 |
 
