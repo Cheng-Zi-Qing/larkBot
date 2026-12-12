@@ -19,7 +19,15 @@ from jobs.cards import (
     red,
     status_label,
 )
-from jobs.change import AppliedChange, ChangeKind, Decision, JobChange, change_value, decision_value
+from jobs.change import (
+    AppliedChange,
+    ChangeKind,
+    Decision,
+    JobChange,
+    View,
+    change_value,
+    decision_value,
+)
 from jobs.model import RunRecord
 from jobs.schedule import CronSchedule, Schedule, next_fire
 from jobs.spec import JobsFile, JobSpec
@@ -65,7 +73,7 @@ def job_list_card(
                 )
             )
         )
-        elements.append(_button_row(_job_buttons(job, running=running)))
+        elements.append(_button_row(_job_buttons(job, running=running, view=View.LIST)))
     if len(jobs) > MAX_JOBS_IN_LIST:
         elements.append(markdown_element(f"还有 {len(jobs) - MAX_JOBS_IN_LIST} 个任务没有列出"))
     return build_card(
@@ -74,13 +82,19 @@ def job_list_card(
 
 
 def job_detail_card(
-    job: JobSpec, *, runs: Sequence[RunRecord], timezone: str, running: bool
+    job: JobSpec,
+    *,
+    runs: Sequence[RunRecord],
+    timezone: str,
+    running: bool,
+    notice: str | None = None,
 ) -> Card:
-    elements = [markdown_element(_job_facts(job)), hr_element(), markdown_element("**最近运行**")]
+    elements = [markdown_element(notice)] if notice else []
+    elements += [markdown_element(_job_facts(job)), hr_element(), markdown_element("**最近运行**")]
     elements.append(markdown_element(_run_lines(runs, timezone) or NO_RUNS_TEXT))
     if runs:
         elements.append(markdown_element(output_block(runs[0].output_tail, DETAIL_OUTPUT_LINES)))
-    elements.append(_button_row(_job_buttons(job, running=running)))
+    elements.append(_button_row(_job_buttons(job, running=running, view=View.DETAIL)))
     return build_card(
         title=job.name,
         template="blue" if job.enabled else "grey",
@@ -190,14 +204,14 @@ def _job_facts(job: JobSpec) -> str:
     )
 
 
-def _job_buttons(job: JobSpec, *, running: bool) -> list[Card]:
+def _job_buttons(job: JobSpec, *, running: bool, view: View) -> list[Card]:
     toggle = JobChange(ChangeKind.PAUSE if job.enabled else ChangeKind.RESUME, job.id)
-    buttons = [_button(toggle.verb, change_value(toggle))]
+    run = JobChange(ChangeKind.RUN, job.id)
+    delete = JobChange(ChangeKind.DELETE, job.id)
+    buttons = [_button(toggle.verb, change_value(toggle, view=view))]
     if not running:
-        buttons.append(_button("立即运行", change_value(JobChange(ChangeKind.RUN, job.id))))
-    buttons.append(
-        _button("删除", change_value(JobChange(ChangeKind.DELETE, job.id)), style="danger")
-    )
+        buttons.append(_button(run.verb, change_value(run, view=view)))
+    buttons.append(_button(delete.verb, change_value(delete, view=view), style="danger"))
     return buttons
 
 

@@ -65,17 +65,21 @@
 
 ```text
 shared/confirmation.py   parse_confirmation，纯函数（PR 5）
-jobs/cards.py            领域：各类卡片，纯函数（PR 4；PR 5 加按钮和确认卡片）
-jobs/change.py           领域：JobChange(kind, job_id, proposal_id)，ChangeKind = DELETE | PAUSE | RESUME | RUN（PR 5）
-jobs/model.py            Alert 加 card: dict | None（PR 4）
-jobs/notify.py           有 card 时发 interactive 消息（PR 4）
+jobs/cards.py            领域：提醒类卡片和共用的卡片积木，纯函数（PR 4）
+jobs/interactive_cards.py 领域：任务列表、详情、运行记录、确认、结果卡片，带按钮（PR 5）
+jobs/change.py           领域：JobChange、ChangeKind、AppliedChange、按钮 value（PR 5）
+jobs/model.py            Alert 加 card_json（PR 4）
+jobs/notify.py           有卡片时发 interactive 消息（PR 4）
 jobs/ports.py            JobsSource 加 remove(job_id) -> Result[str]（PR 5）
 jobs/store.py            YamlJobsStore.remove，和 set_enabled 共用原子写入（PR 5）
-jobs/service.py          *_card 系列方法返回卡片；delete、describe_change、apply_change（PR 5）
-bot/transport.py         send_reply 走 markdown，加 send_card、update_card（PR 4、5）
-bot/job_changes.py       PendingJobChanges：chat_id → 提议，时钟注入；文字确认和按钮回调都走它（PR 5）
-bot/card_actions.py      解析 card.action.trigger 事件、owner 校验、去重，分派到 job_changes（PR 5）
-bot/consumer.py          再起一个 card.action.trigger 消费进程（PR 5）
+jobs/service.py          list_card、job_card、recent_runs_card/text、job、apply_change（PR 5）
+bot/transport.py         send_reply 走 markdown（PR 4）；send_card、update_card、LarkCardChannel（PR 5）
+bot/job_changes.py       PendingJobChanges：chat_id → 提议，时钟注入（PR 5）
+bot/job_control.py       JobControl：工具、文字确认、按钮回调都走它（PR 5）
+bot/card_actions.py      解析 card.action.trigger 事件，起监听进程（PR 5）
+bot/inbox.py             消息先过这里：有待确认提议且回复是确认/取消词时就地处理，否则交给 router（PR 5）
+bot/app.py               main 从 bot/__init__.py 搬过来，带类型；bot/__init__.py 只剩工具注册顺序（PR 5）
+bot/jobs_runtime.py      组装 JobControl、起按钮监听，退出时先停监听（PR 5）
 job_tools.py             list_jobs、get_job_runs、propose_job_change，都是 read 类（PR 5）
 bot/plan_doc.py          计划文档：找到或新建、追加记录（PR 6）
 ```

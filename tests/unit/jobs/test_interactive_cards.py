@@ -86,12 +86,12 @@ def test_each_job_gets_pause_or_resume_run_and_delete_buttons() -> None:
     card = list_card(build_job(id="a"), build_job(id="b", enabled=False))
 
     assert buttons_of(card) == [
-        ("暂停", {"op": "pause", "job_id": "a"}, "default"),
-        ("立即运行", {"op": "run", "job_id": "a"}, "default"),
-        ("删除", {"op": "delete", "job_id": "a"}, "danger"),
-        ("恢复", {"op": "resume", "job_id": "b"}, "default"),
-        ("立即运行", {"op": "run", "job_id": "b"}, "default"),
-        ("删除", {"op": "delete", "job_id": "b"}, "danger"),
+        ("暂停", {"op": "pause", "job_id": "a", "view": "list"}, "default"),
+        ("立即运行", {"op": "run", "job_id": "a", "view": "list"}, "default"),
+        ("删除", {"op": "delete", "job_id": "a", "view": "list"}, "danger"),
+        ("恢复", {"op": "resume", "job_id": "b", "view": "list"}, "default"),
+        ("立即运行", {"op": "run", "job_id": "b", "view": "list"}, "default"),
+        ("删除", {"op": "delete", "job_id": "b", "view": "list"}, "danger"),
     ]
 
 
@@ -169,6 +169,13 @@ def test_detail_shows_facts_recent_runs_and_the_latest_output() -> None:
     assert "boom" in text
     assert "fine" not in text
     assert [label for label, _, _ in buttons_of(card)] == ["暂停", "立即运行", "删除"]
+    assert {value["view"] for _, value, _ in buttons_of(card)} == {"detail"}
+
+
+def test_detail_can_lead_with_a_notice() -> None:
+    card = job_detail_card(build_job(), runs=[], timezone=SHANGHAI, running=False, notice="好了")
+
+    assert card["body"]["elements"][0] == {"tag": "markdown", "content": "好了"}
 
 
 def test_detail_of_a_paused_job_without_runs() -> None:

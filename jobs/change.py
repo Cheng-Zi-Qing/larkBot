@@ -11,6 +11,11 @@ class ChangeKind(StrEnum):
     RUN = "run"
 
 
+class View(StrEnum):
+    LIST = "list"
+    DETAIL = "detail"
+
+
 class Decision(StrEnum):
     CONFIRM = "confirm"
     CANCEL = "cancel"
@@ -25,6 +30,7 @@ CHANGE_VERBS: dict[ChangeKind, str] = {
 OPERATION_KEY = "op"
 JOB_ID_KEY = "job_id"
 PROPOSAL_ID_KEY = "proposal_id"
+VIEW_KEY = "view"
 
 
 @dataclass(frozen=True)
@@ -45,8 +51,8 @@ class AppliedChange:
     removed_yaml: str | None = None
 
 
-def change_value(change: JobChange) -> dict[str, str]:
-    return {OPERATION_KEY: change.kind.value, JOB_ID_KEY: change.job_id}
+def change_value(change: JobChange, *, view: View) -> dict[str, str]:
+    return {OPERATION_KEY: change.kind.value, JOB_ID_KEY: change.job_id, VIEW_KEY: view.value}
 
 
 def decision_value(decision: Decision, proposal_id: str) -> dict[str, str]:

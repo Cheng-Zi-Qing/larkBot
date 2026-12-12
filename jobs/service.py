@@ -307,7 +307,7 @@ class JobsService:
     def job(self, job_id: str) -> Result[JobSpec]:
         return self._find_job(job_id)
 
-    def job_card(self, job_id: str) -> Result[Card]:
+    def job_card(self, job_id: str, *, notice: str | None = None) -> Result[Card]:
         found = self._find_job(job_id)
         if isinstance(found, Err):
             return found
@@ -317,6 +317,7 @@ class JobsService:
                 runs=self._history.recent(job_id, limit=JOB_DETAIL_RUNS),
                 timezone=self._timezone(),
                 running=self.is_running(job_id),
+                notice=notice,
             )
         )
 

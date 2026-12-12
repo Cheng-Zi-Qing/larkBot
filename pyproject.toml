@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.4.0"
+version = "0.5.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -61,7 +61,6 @@ max-statements = 40
 "agent/gate.py" = ["PLC0415", "PLR0917", "PLR2004"]
 "agent/loop.py" = ["C901", "E501", "F401", "F841", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "SIM108"]
 "agent/progress.py" = ["PLR0917", "SIM103"]
-"bot/__init__.py" = ["PLC0415", "PLW2901", "T201"]
 "bot/callbacks.py" = ["PLR0917"]
 "bot/commands.py" = ["PLR0912"]
 "bot/consumer.py" = ["PLC0415", "PLW1509", "PLW2901", "S607", "SIM105", "T201"]
@@ -120,7 +119,6 @@ module = [
     "agent.loop",
     "agent.planner",
     "agent.progress",
-    "bot",
     "bot.__main__",
     "bot.callbacks",
     "bot.commands",
@@ -257,7 +255,6 @@ source_paths = [
     "jobs/service.py",
     "jobs/cards.py",
     "jobs/interactive_cards.py",
-    "jobs/change.py",
     "shared/confirmation.py",
 ]
 pytest_add_cli_args_test_selection = ["tests/unit/jobs/", "tests/unit/shared/"]
