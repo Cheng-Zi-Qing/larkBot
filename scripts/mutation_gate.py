@@ -18,6 +18,7 @@ MODULES = (
     "docs_access/requests.py",
     "docs_access/undo.py",
     "docs_access/collab.py",
+    "docs_access/sheets.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0

@@ -204,7 +204,7 @@ def _count(tool_input: Mapping[str, object], key: str, default: int) -> int:
 
 
 CONFIRMED_EDIT_COMMANDS = frozenset({"overwrite", "block_delete"})
-UNCONFIRMED_TOOLS = frozenset({"undo_doc_edit", "resolve_comment"})
+UNCONFIRMED_TOOLS = frozenset({"undo_doc_edit", "resolve_comment", "sheet_chart"})
 HISTORY_PAGE_SIZE = 20
 REVERT_WAIT_MS = 15_000
 
@@ -215,6 +215,8 @@ def needs_confirmation(tool_name: str, tool_input: Mapping[str, object]) -> bool
     if tool_name == "edit_doc":
         parsed = parse_update(tool_input)
         return isinstance(parsed, Err) or parsed.value.command in CONFIRMED_EDIT_COMMANDS
+    if tool_name == "sheet_write":
+        return _text(tool_input, "mode") != "append"
     if tool_name == "doc_diagram":
         return bool(_text(tool_input, "whiteboard_token"))
     return True
