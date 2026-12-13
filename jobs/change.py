@@ -11,6 +11,11 @@ class ChangeKind(StrEnum):
     RUN = "run"
 
 
+class EditKind(StrEnum):
+    ADD = "add"
+    MODIFY = "modify"
+
+
 class View(StrEnum):
     LIST = "list"
     DETAIL = "detail"
@@ -27,6 +32,7 @@ CHANGE_VERBS: dict[ChangeKind, str] = {
     ChangeKind.RESUME: "恢复",
     ChangeKind.RUN: "立即运行",
 }
+EDIT_VERBS: dict[EditKind, str] = {EditKind.ADD: "新增", EditKind.MODIFY: "修改"}
 OPERATION_KEY = "op"
 JOB_ID_KEY = "job_id"
 PROPOSAL_ID_KEY = "proposal_id"
@@ -44,11 +50,23 @@ class JobChange:
 
 
 @dataclass(frozen=True)
+class JobEdit:
+    kind: EditKind
+    job_id: str
+    job_yaml: str
+
+    @property
+    def verb(self) -> str:
+        return EDIT_VERBS[self.kind]
+
+
+@dataclass(frozen=True)
 class AppliedChange:
-    change: JobChange
+    change: JobChange | JobEdit
     job_name: str
     summary: str
     removed_yaml: str | None = None
+    previous_yaml: str | None = None
 
 
 def change_value(change: JobChange, *, view: View) -> dict[str, str]:

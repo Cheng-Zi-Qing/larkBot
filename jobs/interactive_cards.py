@@ -24,13 +24,14 @@ from jobs.change import (
     ChangeKind,
     Decision,
     JobChange,
+    JobEdit,
     View,
     change_value,
     decision_value,
 )
 from jobs.model import RunRecord
 from jobs.schedule import CronSchedule, Schedule, next_fire
-from jobs.spec import JobsFile, JobSpec
+from jobs.spec import EditPreview, JobsFile, JobSpec
 
 type ButtonStyle = Literal["default", "primary", "danger"]
 
@@ -44,6 +45,15 @@ EMPTY_LIST_HINT = "在 data/jobs.yaml 里添加任务后会出现在这里。"
 CONFIRM_HINT = f"点下面的按钮，或直接回复「确认」。{PROPOSAL_MINUTES} 分钟内有效。"
 DELETE_NOTE = "运行记录会保留。删除后会把这个任务的配置发给你，误删时粘回 data/jobs.yaml 即可恢复。"
 RESTORE_HINT = "误删时把下面这段粘回 data/jobs.yaml 的 `jobs:` 下面即可恢复："
+PREVIOUS_HINT = "改之前的配置，想改回去时把它发给我，或粘回 data/jobs.yaml："
+EDIT_YAML_TITLE = "**写进 data/jobs.yaml 的内容**"
+EDIT_CHANGES_TITLE = "**改了什么**"
+NO_FIELD_CHANGES = "字段没有变化（只是格式或注释不同）"
+DIFF_VALUE_CHARS = 80
+
+
+def edit_hint(confirm_code: str) -> str:
+    return f"点下面的按钮，或回复「确认 {confirm_code}」。{PROPOSAL_MINUTES} 分钟内有效。"
 
 
 def job_list_card(
@@ -143,6 +153,31 @@ def change_confirm_card(change: JobChange, *, job: JobSpec, proposal_id: str) ->
     )
 
 
+def edit_confirm_card(preview: EditPreview, *, proposal_id: str, confirm_code: str) -> Card:
+    edit = preview.edit
+    elements = [markdown_element(_job_headline(preview.job))]
+    if preview.previous is not None:
+        elements.append(markdown_element(_field_changes(preview.previous, preview.job)))
+    elements += [
+        markdown_element(EDIT_YAML_TITLE),
+        markdown_element(code_block(edit.job_yaml.strip())),
+        markdown_element(edit_hint(confirm_code)),
+        _button_row(
+            [
+                _button(
+                    f"确认{edit.verb}",
+                    decision_value(Decision.CONFIRM, proposal_id),
+                    style="primary",
+                ),
+                _button("取消", decision_value(Decision.CANCEL, proposal_id)),
+            ]
+        ),
+    ]
+    return build_card(
+        title=f"确认{edit.verb}：{preview.job.name}？", template="orange", elements=elements
+    )
+
+
 def change_result_card(applied: AppliedChange) -> Card:
     elements = [markdown_element(escape_markdown(applied.summary))]
     if applied.removed_yaml is not None:
@@ -150,17 +185,35 @@ def change_result_card(applied: AppliedChange) -> Card:
             markdown_element(RESTORE_HINT),
             markdown_element(code_block(applied.removed_yaml)),
         ]
+    if applied.previous_yaml is not None:
+        elements += [
+            markdown_element(PREVIOUS_HINT),
+            markdown_element(code_block(applied.previous_yaml)),
+        ]
     return build_card(
         title=f"已{applied.change.verb}：{applied.job_name}", template="green", elements=elements
     )
 
 
-def change_failed_card(change: JobChange, *, message: str) -> Card:
+def change_failed_card(change: JobChange | JobEdit, *, message: str) -> Card:
     return build_card(
         title=f"{change.verb}失败：{change.job_id}",
         template="red",
         elements=[markdown_element(escape_markdown(message))],
     )
+
+
+def _command_context(job: JobSpec) -> str:
+    lines = [
+        f"**{label}** `{value}`"
+        for label, value in (
+            ("工作目录", job.cwd),
+            ("环境文件", job.env_file),
+            ("环境变量", "、".join(job.env)),
+        )
+        if value
+    ]
+    return "".join(f"{line}\n" for line in lines)
 
 
 def _targets_line(job: JobSpec) -> str:
@@ -211,16 +264,19 @@ def _job_summary(
 
 
 def _job_facts(job: JobSpec) -> str:
+    return f"{_job_headline(job)}\n{_job_body(job)}"
+
+
+def _job_headline(job: JobSpec) -> str:
     return (
         f"**任务** {escape_markdown(job.name)} `{job.id}`\n"
-        f"**计划** {describe_schedule(job.schedule)} · **超时** {_describe_duration(job.timeout)}\n"
-        f"{_job_body(job)}"
+        f"**计划** {describe_schedule(job.schedule)} · **超时** {_describe_duration(job.timeout)}"
     )
 
 
 def _job_body(job: JobSpec) -> str:
     if not job.is_agent:
-        return f"**命令**\n{code_block(describe_command(job))}"
+        return f"{_command_context(job)}**命令**\n{code_block(describe_command(job))}"
     writes = "、".join(AGENT_WRITE_LABELS[grant] for grant in job.allow_write) or "无（只读）"
     return (
         f"**类型** agent · **角色** `{job.persona}` · **最多** {job.max_rounds} 轮\n"
@@ -229,6 +285,31 @@ def _job_body(job: JobSpec) -> str:
         f"{_targets_line(job)}"
         f"**要做的事**\n{code_block(job.prompt or '')}"
     )
+
+
+def _field_changes(previous: JobSpec, job: JobSpec) -> str:
+    before, after = _display_fields(previous), _display_fields(job)
+    lines = [
+        f"- `{field}`：{_short(before.get(field))} → {_short(after.get(field))}"
+        for field in after
+        if before.get(field) != after.get(field)
+    ]
+    return EDIT_CHANGES_TITLE + "\n" + ("\n".join(lines) or NO_FIELD_CHANGES)
+
+
+def _display_fields(job: JobSpec) -> dict[str, object]:
+    fields: dict[str, object] = job.model_dump(mode="json")
+    fields["schedule"] = describe_schedule(job.schedule).replace("`", "")
+    fields["timeout"] = _describe_duration(job.timeout)
+    if job.expect_success_within is not None:
+        fields["expect_success_within"] = _describe_duration(job.expect_success_within)
+    return fields
+
+
+def _short(value: object) -> str:
+    text = " ".join(str(value).replace("`", "'").split())
+    shown = text if len(text) <= DIFF_VALUE_CHARS else text[:DIFF_VALUE_CHARS] + "…"
+    return f"`{shown}`"
 
 
 def _job_buttons(job: JobSpec, *, running: bool, view: View) -> list[Card]:

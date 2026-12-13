@@ -88,9 +88,38 @@ def test_job_tools_say_so_when_jobs_are_off(name: str) -> None:
     assert call(name, {"action": "pause", "job_id": "a"}) == "定时任务没有启用"
 
 
-def test_propose_job_change_schema_lists_the_four_actions() -> None:
+def test_propose_job_change_schema_lists_the_changes_and_the_edits() -> None:
     schema = tools.TOOL_REGISTRY["propose_job_change"].claude_schema
     action = schema["input_schema"]["properties"]["action"]
 
-    assert action["enum"] == ["delete", "pause", "resume", "run"]
-    assert schema["input_schema"]["required"] == ["action", "job_id"]
+    assert action["enum"] == ["delete", "pause", "resume", "run", "add", "modify"]
+    assert schema["input_schema"]["required"] == ["action"]
+    assert "job_yaml" in schema["input_schema"]["properties"]
+
+
+def test_the_tool_proposes_a_new_job_from_yaml(installed: Rig) -> None:
+    reply = call(
+        "propose_job_change",
+        {
+            "action": "add",
+            "job_yaml": 'id: brief\nname: 早报\ntype: agent\nschedule: "0 8 * * *"\nprompt: x\n',
+        },
+    )
+
+    assert "还没有生效" in reply
+    assert header_of(installed.last_sent())[0] == "确认新增：早报？"
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"action": "add"},
+        {"action": "add", "job_yaml": "  "},
+        {"action": "modify", "job_yaml": "id: a\n"},
+        {"action": "delete"},
+        {"action": "rename", "job_id": "a"},
+    ],
+)
+def test_the_tool_refuses_incomplete_requests(installed: Rig, tool_input: dict[str, Any]) -> None:
+    assert call("propose_job_change", tool_input) == job_tools.BAD_INPUT_REPLY
+    assert installed.channel.sent == []

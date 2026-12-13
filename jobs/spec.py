@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import io
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import time, timedelta
+from types import NoneType
 from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from ruamel.yaml import YAML
 from ruamel.yaml.error import MarkedYAMLError
+from ruamel.yaml.scalarstring import LiteralScalarString
 
+from jobs.change import JobEdit
 from jobs.schedule import Schedule, parse_duration, parse_schedule
 from shared.result import Err, Ok, Result
 
@@ -27,6 +32,10 @@ COMMAND_ONLY_FIELDS = ("command", "shell", "cwd", "env_file", "env")
 AGENT_ONLY_FIELDS = ("prompt", "persona", "allow_write", "write_targets", "allow_web", "max_rounds")
 APPEND_GRANTS = frozenset({"append_doc", "append_sheet_rows"})
 VALUE_ERROR_PREFIX = "Value error, "
+
+MAX_JOB_YAML_CHARS = 4000
+HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs"})
+VISIBLE_CONTROLS = frozenset({"\n", "\t"})
 
 
 DOC_KINDS = frozenset({"docx", "wiki"})
@@ -188,6 +197,103 @@ class JobsFile(BaseModel):
 @dataclass(frozen=True)
 class InvalidJobsFile(Err):
     kept_previous: bool = False
+
+
+@dataclass(frozen=True)
+class EditPreview:
+    edit: JobEdit
+    job: JobSpec
+    previous: JobSpec | None
+
+
+def canonical_job_yaml(job_yaml: str) -> Result[str]:
+    entry = _plain_entry(job_yaml)
+    if isinstance(entry, Err):
+        return entry
+    text = _dump_entry(entry.value)
+    if len(text) > MAX_JOB_YAML_CHARS:
+        return _too_long()
+    return Ok(text)
+
+
+def parse_job_entry(job_yaml: str) -> Result[JobSpec]:
+    entry = _plain_entry(job_yaml)
+    if isinstance(entry, Err):
+        return entry
+    try:
+        return Ok(JobSpec.model_validate(entry.value))
+    except ValidationError as error:
+        return Err("jobs.invalid_spec", _describe_validation_error(error))
+
+
+def _plain_entry(job_yaml: str) -> Result[dict[str, Any]]:
+    if len(job_yaml) > MAX_JOB_YAML_CHARS:
+        return _too_long()
+    try:
+        document = YAML(typ="safe").load(job_yaml)
+    except MarkedYAMLError as error:
+        line = error.problem_mark.line + 1 if error.problem_mark else 0
+        return Err("jobs.invalid_yaml", f"YAML 语法错误，第 {line} 行: {error.problem}")
+    if isinstance(document, list) and len(document) == 1:
+        document = document[0]
+    if not isinstance(document, dict):
+        return Err(
+            "jobs.not_a_job", "job_yaml 要是一个任务的 YAML 映射（id、name、schedule 等字段）"
+        )
+    return _plain_problem(document) or Ok(document)
+
+
+def _plain_problem(value: object) -> Err | None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            problem = _plain_problem(item) if isinstance(key, str) else _not_plain()
+            problem = problem or _plain_problem(key)
+            if problem:
+                return problem
+        return None
+    if isinstance(value, list):
+        return next(filter(None, map(_plain_problem, value)), None)
+    if isinstance(value, str):
+        hidden = any(
+            unicodedata.category(char) in HIDDEN_CATEGORIES and char not in VISIBLE_CONTROLS
+            for char in value
+        )
+        return (
+            Err("jobs.hidden_characters", "任务里不能有看不见的控制字符或格式字符")
+            if hidden
+            else None
+        )
+    return None if isinstance(value, bool | int | float | NoneType) else _not_plain()
+
+
+def _dump_entry(entry: dict[str, Any]) -> str:
+    yaml = YAML(typ="rt")
+    yaml.width = MAX_JOB_YAML_CHARS
+    yaml.indent(mapping=2, sequence=4, offset=2)
+    buffer = io.StringIO()
+    yaml.dump(_literal_blocks(entry), buffer)
+    return buffer.getvalue()
+
+
+def _literal_blocks(value: object) -> object:
+    if isinstance(value, str) and "\n" in value:
+        return LiteralScalarString(value)
+    if isinstance(value, dict):
+        return {key: _literal_blocks(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_literal_blocks(item) for item in value]
+    return value
+
+
+def _not_plain() -> Err:
+    return Err(
+        "jobs.not_plain_yaml",
+        "任务里只能有普通的文字、数字、列表和映射，不支持 !!binary 之类的标签、日期和非文字的键",
+    )
+
+
+def _too_long() -> Err:
+    return Err("jobs.entry_too_long", f"一个任务的 YAML 不能超过 {MAX_JOB_YAML_CHARS} 个字符")
 
 
 def parse_jobs_file(text: str) -> Result[JobsFile]:

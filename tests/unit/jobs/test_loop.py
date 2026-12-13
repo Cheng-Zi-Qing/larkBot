@@ -244,6 +244,12 @@ class FlakySource:
     def remove(self, job_id: str) -> Result[str]:
         return self._inner.remove(job_id)
 
+    def add(self, job_yaml: str) -> Result[None]:
+        return self._inner.add(job_yaml)
+
+    def replace(self, job_id: str, job_yaml: str) -> Result[str]:
+        return self._inner.replace(job_id, job_yaml)
+
 
 def test_run_forever_survives_a_failing_tick_and_stops_on_request() -> None:
     world = World(hourly(), now=NINE - MINUTE)

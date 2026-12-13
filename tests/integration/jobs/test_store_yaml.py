@@ -454,3 +454,98 @@ def test_a_rewrite_that_would_not_parse_is_not_written(
     assert isinstance(removed, Err)
     assert removed.code == "jobs.rewrite_invalid"
     assert path.read_text(encoding="utf-8") == VALID
+
+
+GAMMA = """\
+id: gamma
+name: Gamma
+type: command
+schedule: "*/5 * * * *"
+command: ["echo", "gamma"]
+"""
+
+
+def test_adding_a_job_appends_it_and_keeps_comments(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    assert store.add(GAMMA) == Ok(None)
+
+    text = path.read_text(encoding="utf-8")
+    assert [job.id for job in store.current().jobs] == ["alpha", "beta", "gamma"]
+    assert "# keep this comment" in text
+    assert "# second job" in text
+    assert "name: Alpha  # trailing note" in text
+    assert "  - id: gamma\n    name: Gamma\n" in text
+
+
+def test_adding_to_a_missing_file_creates_it(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    store, _ = build_store(path)
+
+    assert store.add(f"- {GAMMA.replace(chr(10), chr(10) + '  ').rstrip()}\n") == Ok(None)
+
+    assert [job.id for job in store.current().jobs] == ["gamma"]
+
+
+def test_adding_an_existing_id_or_an_invalid_job_writes_nothing(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    duplicate = store.add(GAMMA.replace("gamma", "alpha"))
+    invalid = store.add(GAMMA.replace('"*/5 * * * *"', "sometimes"))
+    not_a_job = store.add("- a\n- b\n")
+
+    assert isinstance(duplicate, Err)
+    assert duplicate.code == "jobs.job_exists"
+    assert isinstance(invalid, Err)
+    assert invalid.code == "jobs.rewrite_invalid"
+    assert isinstance(not_a_job, Err)
+    assert not_a_job.code == "jobs.not_a_job"
+    assert path.read_text(encoding="utf-8") == VALID
+
+
+def test_replacing_a_job_returns_the_old_entry_and_keeps_the_rest(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    previous = store.replace("beta", GAMMA.replace("gamma", "beta").replace("Gamma", "Beta 2"))
+
+    assert isinstance(previous, Ok)
+    assert "shell: echo beta" in previous.value or 'shell: "echo beta"' in previous.value
+    text = path.read_text(encoding="utf-8")
+    assert "# keep this comment" in text
+    assert "name: Alpha  # trailing note" in text
+    assert [job.name for job in store.current().jobs] == ["Alpha", "Beta 2"]
+
+
+def test_replacing_refuses_a_new_id_an_unknown_job_and_an_invalid_job(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, VALID, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    renamed = store.replace("beta", GAMMA)
+    unknown = store.replace("ghost", GAMMA.replace("gamma", "ghost"))
+    invalid = store.replace("beta", GAMMA.replace("gamma", "beta").replace("command:", "cmd:"))
+
+    assert [(r.code if isinstance(r, Err) else "ok") for r in (renamed, unknown, invalid)] == [
+        "jobs.id_changed",
+        "jobs.unknown_job",
+        "jobs.rewrite_invalid",
+    ]
+    assert path.read_text(encoding="utf-8") == VALID
+
+
+@pytest.mark.parametrize("text", ["", "# my jobs\n", "jobs:\n"])
+def test_adding_to_an_empty_file_keeps_its_comments(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "jobs.yaml"
+    write(path, text, mtime=1_000_000_000)
+    store, _ = build_store(path)
+
+    assert store.add(GAMMA) == Ok(None)
+
+    assert [job.id for job in store.current().jobs] == ["gamma"]
+    assert path.read_text(encoding="utf-8").startswith(text.strip("\n").removesuffix("jobs:"))

@@ -139,17 +139,23 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 | 错误码 | 含义 | 在哪返回 |
 |---|---|---|
-| `jobs.invalid_yaml` | jobs.yaml 语法错误，消息带行号 | `jobs.spec.parse_jobs_file`、`jobs.store`（改写 jobs.yaml 前读不出来时） |
-| `jobs.invalid_spec` | jobs.yaml 校验失败，消息带字段路径，例如 `jobs[1].timeout`；agent 任务写了命令字段、命令任务写了 agent 字段也走这里 | `jobs.spec.parse_jobs_file` |
+| `jobs.invalid_yaml` | jobs.yaml 或对话里给的 `job_yaml` 语法错误，消息带行号 | `jobs.spec.parse_jobs_file`、`jobs.spec.parse_job_entry`、`jobs.spec.canonical_job_yaml`、`jobs.store`（改写 jobs.yaml 前读不出来时） |
+| `jobs.invalid_spec` | jobs.yaml 或 `job_yaml` 校验失败，消息带字段路径，例如 `jobs[1].timeout`；agent 任务写了命令字段、命令任务写了 agent 字段也走这里 | `jobs.spec.parse_jobs_file`、`jobs.spec.parse_job_entry` |
 | `jobs.unknown_persona` | agent 任务的 `persona` 不是已有角色，这次运行记失败 | `agent.unattended.UnattendedAgent` |
 | `jobs.agent_rounds_exceeded` | agent 任务超过 `max_rounds` 轮还没给出结果，这次运行记失败 | `agent.unattended.UnattendedAgent` |
 | `jobs.agent_cancelled` | agent 任务被取消（超时或 larkBot 退出），运行记超时或中断 | `agent.unattended.UnattendedAgent` |
 | `jobs.agent_unavailable` | 调度器没有接入 agent（只在测试和单独启动 jobs 时出现） | `jobs.wiring.UnavailableAgentSession` |
 | `jobs.invalid_duration` | 时长格式不是 `30s` `15m` `3h` `1d` | `jobs.schedule.parse_duration` |
 | `jobs.invalid_schedule` | cron 或 `every` 写法无效 | `jobs.schedule.parse_schedule` |
-| `jobs.unknown_job` | 没有这个任务 id，或 jobs.yaml 不存在 | `jobs.service`、`jobs.store.set_enabled`、`jobs.store.remove` |
+| `jobs.unknown_job` | 没有这个任务 id，或 jobs.yaml 不存在 | `jobs.service`、`jobs.store.set_enabled`、`jobs.store.remove`、`jobs.store.replace` |
+| `jobs.not_a_job` | 新增或修改时给的 `job_yaml` 不是一个任务的映射（是列表、多个任务或一段文字） | `jobs.spec.parse_job_entry`、`jobs.store.YamlJobsStore` |
+| `jobs.job_exists` | 新增的任务 id 已经存在 | `jobs.service.preview_edit`、`jobs.store.add` |
+| `jobs.not_plain_yaml` | `job_yaml` 里有标签（`!!binary` 等）、日期或不是文字的键，没法原样展示给你确认 | `jobs.spec.canonical_job_yaml`、`jobs.spec.parse_job_entry` |
+| `jobs.hidden_characters` | `job_yaml` 的文字里有看不见的控制字符或格式字符（零宽字符、方向控制符等），卡片上看到的会和实际执行的不一样 | `jobs.spec.canonical_job_yaml`、`jobs.spec.parse_job_entry` |
+| `jobs.entry_too_long` | 一个任务的 YAML 超过 4000 个字符，确认卡片放不下 | `jobs.spec.canonical_job_yaml`、`jobs.spec.parse_job_entry` |
+| `jobs.id_changed` | 修改任务时 `job_yaml` 里的 id 和要改的任务不一样 | `jobs.service.preview_edit`、`jobs.store.replace` |
 | `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
-| `jobs.rewrite_invalid` | 暂停、恢复或删除后生成的 jobs.yaml 解析不了，没有写入，原文件不变 | `jobs.store.YamlJobsStore` |
+| `jobs.rewrite_invalid` | 暂停、恢复、删除、新增或修改后生成的 jobs.yaml 解析不了，没有写入，原文件不变 | `jobs.store.YamlJobsStore` |
 | `plan_doc.create_failed` | 新建「larkBot 执行计划」文档失败，或 lark-cli 输出里没有文档 id 和链接 | `bot.plan_doc.LarkPlanDoc.create` |
 | `plan_doc.share_failed` | 给 `OWNER_OPEN_ID` 加文档的可管理权限失败；文档照常使用 | `bot.plan_doc.LarkPlanDoc.share` |
 | `plan_doc.append_failed` | 往计划文档末尾追加一条记录失败或超时 | `bot.plan_doc.LarkPlanDoc.append` |
@@ -238,6 +244,9 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 - agent 任务不写对话记忆：不记消息、不算工具调用次数、不写文档索引；工具缓存用这次运行自己的会话 `job:<id>:<run_id>`，运行结束就清掉，下次运行不会读到上次的缓存
 - agent 的结果原样作为卡片发给你（`agent_result`）：定时运行时回复正好是 `NO_UPDATE` 或为空就不发；`notify.on_result` 为 `changed` 时和上一次有内容的成功结果相同就不发；手动「立即运行」总是发，没内容时卡片写「这次没有值得汇报的新内容」
 - 已知限制：退出时取消只在两轮之间和工具子进程上生效，一次正在进行的 LLM 请求要等它返回，可能超过 launchd 的退出等待被强杀；这时 `running` 行在下次启动时标成 interrupted
+- 对话里新增、修改任务（`propose_job_change` 的 `add`、`modify`）：模型给出一个任务的完整 YAML，先解码成普通的值（别名、合并键、转义都展开，标签、日期、看不见的字符和超长内容直接拒绝），再写成规范的 YAML（`jobs.spec.canonical_job_yaml`）。卡片上展示的、校验的、写入文件的都是这一份规范文本，所以看到的就是会生效的。不合格的直接回给模型改；合格的发确认卡片，卡片上有改了哪些字段和要写入的完整 YAML
+- 只有你点卡片按钮，或回复「确认」加卡片上的 4 位确认码才写入（先做 NFKC 规范化，空白、句末标点和引号不影响，不分大小写）。只回「确认」、码不对或像在输码时提示去看最新那张卡片，提示里不写码，提议保留；以「确认」开头的普通问题照常交给模型。确认码只出现在卡片上，从不告诉模型：卡片发不出去时这次提议直接作废。按钮的值里不能带出新增或修改，只能确认一条已有的提议。写入前按当前文件再校验一次，id 冲突或任务已不在时不写
+
 
 ## 例外记录
 

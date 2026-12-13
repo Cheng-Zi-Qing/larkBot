@@ -8,7 +8,7 @@ import pytest
 
 import bot.router
 from bot import inbox, job_control, transport
-from jobs.change import ChangeKind, JobChange
+from jobs.change import ChangeKind, EditKind, JobChange
 from tests.unit.bot.test_job_control import CHAT, OWNER, Rig, rig  # noqa: F401
 from tests.unit.jobs.test_interactive_cards import header_of
 
@@ -145,3 +145,21 @@ def test_a_failure_while_answering_is_logged(
         inbox.handle_event(message("确认", message_id="om-inbox-9"))
 
     assert "bot.inbox_failed" in caplog.text
+
+
+def test_a_plain_confirm_for_an_edit_stays_with_the_proposal(
+    rig: Rig,  # noqa: F811
+    routed: list[dict[str, Any]],
+) -> None:
+    rig.control.propose_edit(
+        CHAT,
+        EditKind.ADD,
+        'id: brief\nname: 早报\ntype: agent\nschedule: "0 8 * * *"\nprompt: x\n',
+        job_id="",
+    )
+
+    inbox.handle_event(message("确认", message_id="m-edit"))
+
+    assert routed == []
+    assert rig.pending.current(CHAT) is not None
+    assert [job.id for job in rig.harness.source.current().jobs] == ["a", "b"]

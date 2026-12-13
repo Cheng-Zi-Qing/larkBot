@@ -23,6 +23,7 @@ SEQUENCE_OFFSET = 2
 COMMENT_AFTER = 2
 COMMENT_AFTER_ITEM = 0
 COMMENTS_BEFORE_VALUE = 3
+EMPTY_JOBS = "\njobs:\n"
 
 
 class YamlJobsStore:
@@ -45,6 +46,14 @@ class YamlJobsStore:
     def remove(self, job_id: str) -> Result[str]:
         with self._lock:
             return self._write_removal(job_id)
+
+    def add(self, job_yaml: str) -> Result[None]:
+        with self._lock:
+            return self._write_addition(job_yaml)
+
+    def replace(self, job_id: str, job_yaml: str) -> Result[str]:
+        with self._lock:
+            return self._write_replacement(job_id, job_yaml)
 
     def _reload_if_changed(self) -> JobsFile:
         try:
@@ -96,6 +105,42 @@ class YamlJobsStore:
         replaced = self._replace_file(yaml, document)
         return replaced if isinstance(replaced, Err) else Ok(snippet)
 
+    def _write_addition(self, job_yaml: str) -> Result[None]:
+        loaded = self._load_document() if self._path.exists() else Ok(_empty_document())
+        if isinstance(loaded, Err):
+            return loaded
+        yaml, document = loaded.value
+        if document is None:
+            document = yaml.load(self._path.read_text(encoding="utf-8") + EMPTY_JOBS)
+        entry = _entry_of(yaml, job_yaml)
+        if isinstance(entry, Err):
+            return entry
+        if _index_of(document, entry.value.get("id")) is not None:
+            return Err("jobs.job_exists", f"已经有这个任务: {entry.value.get('id')}")
+        if document.get("jobs") is None:
+            document["jobs"] = CommentedSeq()
+        document["jobs"].append(entry.value)
+        return self._replace_file(yaml, document)
+
+    def _write_replacement(self, job_id: str, job_yaml: str) -> Result[str]:
+        loaded = self._load_document()
+        if isinstance(loaded, Err):
+            return loaded
+        yaml, document = loaded.value
+        index = _index_of(document, job_id)
+        if index is None:
+            return _unknown_job(job_id)
+        entry = _entry_of(yaml, job_yaml)
+        if isinstance(entry, Err):
+            return entry
+        if entry.value.get("id") != job_id:
+            return Err("jobs.id_changed", f"修改时不能改任务 id（原来是 {job_id}）")
+        entries = document["jobs"]
+        previous = _dump(yaml, [entries[index]])
+        entries[index] = entry.value
+        replaced = self._replace_file(yaml, document)
+        return replaced if isinstance(replaced, Err) else Ok(previous)
+
     def _load_document(self) -> Result[tuple[YAML, Any]]:
         if not self._path.exists():
             return Err("jobs.unknown_job", "jobs.yaml 不存在")
@@ -118,7 +163,8 @@ class YamlJobsStore:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 handle.write(text)
-            shutil.copymode(self._path, temp_name)
+            if self._path.exists():
+                shutil.copymode(self._path, temp_name)
             os.replace(temp_name, self._path)
         except BaseException:
             Path(temp_name).unlink(missing_ok=True)
@@ -133,7 +179,25 @@ def _round_trip_yaml() -> YAML:
     return yaml
 
 
-def _index_of(document: Any, job_id: str) -> int | None:
+def _empty_document() -> tuple[YAML, Any]:
+    return _round_trip_yaml(), CommentedMap({"jobs": CommentedSeq()})
+
+
+def _entry_of(yaml: YAML, job_yaml: str) -> Result[CommentedMap]:
+    try:
+        entry = yaml.load(job_yaml)
+    except YAMLError as error:
+        return Err("jobs.invalid_yaml", f"无法解析任务的 YAML: {error}")
+    if isinstance(entry, CommentedSeq) and len(entry) == 1:
+        entry = entry[0]
+    if not isinstance(entry, CommentedMap):
+        return Err(
+            "jobs.not_a_job", "job_yaml 要是一个任务的 YAML 映射（id、name、schedule 等字段）"
+        )
+    return Ok(entry)
+
+
+def _index_of(document: Any, job_id: object) -> int | None:
     entries = (document or {}).get("jobs") or []
     return next((index for index, job in enumerate(entries) if job.get("id") == job_id), None)
 
