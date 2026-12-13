@@ -14,7 +14,7 @@ from jobs.healthcheck import UrlHealthPinger
 from jobs.history import SqliteRunHistory
 from jobs.loop import SchedulerLoop
 from jobs.model import AgentRequest
-from jobs.ports import AgentSession, Clock, Notifier
+from jobs.ports import AgentSession, Clock, FailureWatcher, Notifier
 from jobs.process_groups import PosixProcessGroups
 from jobs.runner import SubprocessCommandRunner
 from jobs.service import JobsService
@@ -94,6 +94,7 @@ def start(
     process_start: Callable[[int], str | None],
     parent_env: Mapping[str, str],
     agent_session: AgentSession | None = None,
+    failure_watcher: FailureWatcher | None = None,
 ) -> RunningJobs:
     agents = AgentJobRunner(session=agent_session or UnavailableAgentSession(), clock=clock)
     executor = ThreadPoolExecutor(max_workers=settings.max_workers, thread_name_prefix="jobs")
@@ -117,6 +118,7 @@ def start(
         clock=clock,
         new_run_id=lambda: f"run_{uuid.uuid4().hex[:12]}",
         submit=executor.submit,
+        failure_watcher=failure_watcher,
     )
     loop = SchedulerLoop(
         source=source,

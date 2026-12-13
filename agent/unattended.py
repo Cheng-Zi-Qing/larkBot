@@ -109,7 +109,33 @@ class UnattendedAgent:
         persona = personas.get(request.persona)
         if persona is None:
             return Err("jobs.unknown_persona", f"没有叫 {request.persona} 的角色")
-        allowed = allowed_calls(persona, request)
+        return self._run_with(
+            request,
+            persona=persona,
+            allowed=allowed_calls(persona, request),
+            rules=UNATTENDED_RULES,
+            cancel=cancel,
+        )
+
+    def run_read_only(
+        self, request: AgentRequest, *, reads: frozenset[str], rules: str, cancel: threading.Event
+    ) -> Result[str]:
+        persona = personas.get(request.persona)
+        if persona is None:
+            return Err("jobs.unknown_persona", f"没有叫 {request.persona} 的角色")
+        loaded = {schema["name"] for schema in tools.get_tool_definitions(persona)}
+        allowed: dict[str, CallCheck] = {name: _read for name in loaded & reads}
+        return self._run_with(request, persona=persona, allowed=allowed, rules=rules, cancel=cancel)
+
+    def _run_with(
+        self,
+        request: AgentRequest,
+        *,
+        persona: PersonaDef,
+        allowed: Mapping[str, CallCheck],
+        rules: str,
+        cancel: threading.Event,
+    ) -> Result[str]:
         schemas = [
             schema for schema in tools.get_tool_definitions(persona) if schema["name"] in allowed
         ]
@@ -118,7 +144,7 @@ class UnattendedAgent:
             with cancellation.bound(cancel):
                 return self._rounds(
                     request,
-                    system=personas.build_system_prompt(persona.key) + UNATTENDED_RULES,
+                    system=personas.build_system_prompt(persona.key) + rules,
                     schemas=schemas,
                     allowed=allowed,
                     cancel=cancel,

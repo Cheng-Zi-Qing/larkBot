@@ -340,3 +340,26 @@ def test_chat_memory_is_not_readable_unattended() -> None:
     assert persona is not None
 
     assert "recall_memory" not in allowed_calls(persona, request(allow_web=True))
+
+
+def test_a_read_only_run_offers_only_the_reads_it_is_given() -> None:
+    client = ScriptedClient(
+        tool_use(("local_read", {"path": "~/x"}), ("run_command", {"command": "ls"})),
+        LLMResponse(text="原因：缺文件", tool_calls=[], stop_reason="end_turn"),
+    )
+    execute = RecordingExecute()
+    agent = UnattendedAgent(client=lambda: client, execute=execute)
+
+    result = agent.run_read_only(
+        request(),
+        reads=frozenset({"local_read", "get_script", "not_a_tool"}),
+        rules="\n[诊断]",
+        cancel=threading.Event(),
+    )
+
+    offered = {schema["name"] for schema in client.requests[0]["tools"]}
+    assert result == Ok("原因：缺文件")
+    assert offered == {"local_read", "get_script"}
+    assert client.requests[0]["system"].endswith("\n[诊断]")
+    assert [name for name, _, _ in execute.calls] == ["local_read"]
+    assert client.results[0][1]["is_error"] is True

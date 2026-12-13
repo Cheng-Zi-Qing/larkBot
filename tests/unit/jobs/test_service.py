@@ -8,6 +8,7 @@ from itertools import count
 import pytest
 
 from jobs.model import AlertKind, RunRecord, RunStatus, RunTrigger
+from jobs.ports import FailureWatcher
 from jobs.service import JobsService
 from jobs.spec import InvalidJobsFile, JobSpec
 from shared import log_context
@@ -52,6 +53,7 @@ def build_harness(
     timezone: str = "UTC",
     boot_id: str | None = "boot-1",
     history: InMemoryRunHistory | None = None,
+    failure_watcher: FailureWatcher | None = None,
 ) -> Harness:
     clock = FakeClock(now)
     history = history or InMemoryRunHistory()
@@ -74,6 +76,7 @@ def build_harness(
         clock=clock,
         new_run_id=lambda: f"run-{next(ids)}",
         submit=deferred.append,
+        failure_watcher=failure_watcher,
     )
     return Harness(service, clock, history, notifier, runner, source, state, groups, deferred)
 

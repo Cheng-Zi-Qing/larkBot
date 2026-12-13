@@ -14,7 +14,8 @@ import bot
 import config
 import tools
 import web_tools
-from agent.unattended import UNATTENDED_READS
+from agent.diagnosis import DIAGNOSIS_READS
+from agent.unattended import UNATTENDED_READS, WEB_TOOLS
 from web_tools import require_public_url
 
 
@@ -104,3 +105,11 @@ def test_unattended_jobs_never_get_local_files_or_commands() -> None:
 def test_unattended_jobs_never_get_script_tools() -> None:
     assert {"propose_script", "get_script"} <= set(tools.TOOL_REGISTRY)
     assert {"propose_script", "get_script"}.isdisjoint(UNATTENDED_READS)
+
+
+def test_diagnosis_only_reads() -> None:
+    assert set(tools.TOOL_REGISTRY) >= DIAGNOSIS_READS
+    assert all(tools.TOOL_REGISTRY[name].category == "read" for name in DIAGNOSIS_READS)
+    assert DIAGNOSIS_READS.isdisjoint(
+        WEB_TOOLS | {"run_command", "propose_script", "propose_job_change", "get_command_results"}
+    )

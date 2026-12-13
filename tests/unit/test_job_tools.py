@@ -63,6 +63,18 @@ def test_get_job_runs_with_and_without_a_job(installed: Rig) -> None:
     assert header_of(installed.last_sent())[0] == "最近 1 天的运行"
 
 
+def test_get_job_runs_with_a_run_returns_its_detail_without_a_card(installed: Rig) -> None:
+    sent_before = len(installed.channel.sent)
+
+    reply = call("get_job_runs", {"job_id": "a", "run_id": "run-404"})
+    ignored = call("get_job_runs", {"run_id": "run-404"})
+
+    assert "run-404" in reply
+    assert len(installed.channel.sent) == sent_before + 1
+    assert header_of(installed.last_sent())[0] == "最近 1 天的运行"
+    assert "run-404" not in ignored
+
+
 def test_propose_job_change_only_proposes(installed: Rig) -> None:
     reply = call("propose_job_change", {"action": "delete", "job_id": "a"})
 
