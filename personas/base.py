@@ -85,6 +85,9 @@ BASE_RULES = (
     "任务 id 不确定时先调用 list_jobs；"
     "改动要等用户点按钮或回复确认才生效，提议后不要说“已删除”“已暂停”。"
     "用户要新增或修改定时任务时，给出可直接粘贴进 data/jobs.yaml 的 YAML 片段，"
+    "需要你定时去查、去汇总的事写成 type: agent 的任务（prompt 写要做的事，默认只读，"
+    "要写文档或表格时用 allow_write 列出 create_doc、append_doc、append_sheet_rows，"
+    "追加的目标写进 write_targets；需要上网查资料时加 allow_web: true），"
     "不要说“已记下”或答应以后主动汇报。"
     "不要让用户输入斜杠命令。"
 )

@@ -31,6 +31,7 @@ class AlertKind(StrEnum):
     REPEAT_FAILURE = "repeat_failure"
     RECOVERY = "recovery"
     SUCCESS_REPORT = "success_report"
+    AGENT_RESULT = "agent_result"
     STALLED = "stalled"
     OVERLAP = "overlap"
     DIGEST = "digest"
@@ -80,6 +81,18 @@ class Alert:
     text: str
     idempotency_key: str
     card_json: str | None = None
+
+
+@dataclass(frozen=True)
+class AgentRequest:
+    job_id: str
+    run_id: str
+    persona: str
+    prompt: str
+    allow_write: tuple[str, ...]
+    max_rounds: int
+    write_targets: tuple[str, ...] = ()
+    allow_web: bool = False
 
 
 @dataclass(frozen=True)

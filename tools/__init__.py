@@ -226,6 +226,8 @@ def execute_tool(
     tool_input: dict,
     chat_id: str = "",
     user_id: str = "",
+    *,
+    memory_session_id: str | None = None,
 ) -> ToolResult:
     if tool_name not in TOOL_REGISTRY:
         return ToolResult(output=f"Unknown tool: {tool_name}", success=False)
@@ -248,7 +250,7 @@ def execute_tool(
 
     cache_key = memory.build_cache_key(tool_name, tool_input)
     if cache_key:
-        session_id = memory.get_current_session_id()
+        session_id = memory_session_id or memory.get_current_session_id()
         cached_value = memory.get_cache(cache_key, session_id)
         if cached_value:
             return ToolResult(output=cached_value + "\n[来自缓存]", success=True, cached=True)
@@ -264,7 +266,8 @@ def execute_tool(
 
     # Document index: async index on doc tool success
     if (
-        tool_name in memory._DOC_TOOLS
+        memory_session_id is None
+        and tool_name in memory._DOC_TOOLS
         and result.success
         and not result.cached
         and (

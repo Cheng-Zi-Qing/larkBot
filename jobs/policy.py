@@ -7,8 +7,8 @@ from itertools import takewhile
 
 from jobs import cards
 from jobs.cards import Card
-from jobs.model import Alert, AlertKind, RunRecord, RunStatus
-from jobs.spec import DEFAULT_TIMEZONE, JobSpec
+from jobs.model import Alert, AlertKind, RunRecord, RunStatus, RunTrigger
+from jobs.spec import DEFAULT_TIMEZONE, NO_UPDATE, JobSpec
 
 OVERLAP_ALERT_INTERVAL = timedelta(hours=1)
 FAILURE_REPORT_LINES = cards.FAILURE_REPORT_LINES
@@ -168,6 +168,15 @@ def _success_alerts(
                 card=cards.recovery_card(job=job, run=run, downtime=downtime, timezone=timezone),
             )
         )
+    if job.is_agent and _result_is_news(run, counted=counted, job=job):
+        alerts.append(
+            _run_alert(
+                AlertKind.AGENT_RESULT,
+                run,
+                text=f"{job.name}\n{run.output_tail.strip()}",
+                card=cards.agent_result_card(job=job, run=run, timezone=timezone),
+            )
+        )
     if job.notify.on_success:
         alerts.append(
             _run_alert(
@@ -178,6 +187,29 @@ def _success_alerts(
             )
         )
     return alerts
+
+
+def _result_is_news(run: RunRecord, *, counted: Sequence[RunRecord], job: JobSpec) -> bool:
+    if run.trigger is RunTrigger.MANUAL:
+        return True
+    result = run.output_tail.strip()
+    if _is_quiet(result) or job.notify.on_result == "never":
+        return False
+    if job.notify.on_result == "always":
+        return True
+    last_said = next(
+        (
+            earlier.output_tail.strip()
+            for earlier in counted
+            if earlier.status is RunStatus.OK and not _is_quiet(earlier.output_tail.strip())
+        ),
+        None,
+    )
+    return last_said != result
+
+
+def _is_quiet(result: str) -> bool:
+    return not result or result == NO_UPDATE
 
 
 def _run_alert(kind: AlertKind, run: RunRecord, *, text: str, card: Card) -> Alert:

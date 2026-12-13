@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
+import socket
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Sequence
+from email.message import Message as HTTPMessage
+from typing import IO, Any
 
 import config
 import logger
@@ -304,9 +309,42 @@ def _read_exa(url: str) -> str:
     return "No content extracted."
 
 
+type Resolver = Callable[[str, None], Sequence[tuple[Any, ...]]]
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        require_public_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def require_public_url(url: str, *, resolve: Resolver = socket.getaddrinfo) -> None:
+    if not url.strip().lower().startswith(WEB_SCHEMES):
+        raise ValueError("web_read 只读 http 或 https 网页")
+    host = urllib.parse.urlsplit(url.strip()).hostname
+    if not host:
+        raise ValueError("web_read 读不懂这个网址")
+    try:
+        addresses = {info[4][0] for info in resolve(host, None)}
+    except OSError as error:
+        raise ValueError(f"web_read 解析不了 {host}") from error
+    if not addresses or not all(ipaddress.ip_address(address).is_global for address in addresses):
+        raise ValueError("web_read 不读本机、内网或保留地址")
+
+
 def _read_urllib(url: str) -> str:
+    require_public_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "larkBot/1.0"})
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    opener = urllib.request.build_opener(_PublicRedirects)
+    with opener.open(req, timeout=15) as resp:
         raw = resp.read().decode("utf-8", errors="replace")
 
     text = re.sub(r"<script[^>]*>.*?</script>", "", raw, flags=re.DOTALL)
@@ -316,8 +354,12 @@ def _read_urllib(url: str) -> str:
     return text[:5000]
 
 
+WEB_SCHEMES = ("http://", "https://")
+
+
 def web_read(inputs: dict) -> str:
-    url = inputs["url"]
+    url = str(inputs["url"]).strip()
+    require_public_url(url)
     errors: list[str] = []
 
     if _exa_available():

@@ -68,7 +68,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 
 ```text
 组装      jobs.wiring（被 bot.jobs_runtime 调用）
-基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.process_groups  jobs.healthcheck
+基础设施  jobs.loop  jobs.store  jobs.history  jobs.state  jobs.notify  jobs.runner  jobs.agent_runner  jobs.process_groups  jobs.healthcheck
 业务      jobs.service
 端口      jobs.ports（Protocol）
 领域      jobs.policy  jobs.views  jobs.interactive_cards  jobs.cards  jobs.spec  jobs.schedule  jobs.model  jobs.change
@@ -140,7 +140,11 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | 错误码 | 含义 | 在哪返回 |
 |---|---|---|
 | `jobs.invalid_yaml` | jobs.yaml 语法错误，消息带行号 | `jobs.spec.parse_jobs_file`、`jobs.store`（改写 jobs.yaml 前读不出来时） |
-| `jobs.invalid_spec` | jobs.yaml 校验失败，消息带字段路径，例如 `jobs[1].timeout`；`type: agent` 也走这里 | `jobs.spec.parse_jobs_file` |
+| `jobs.invalid_spec` | jobs.yaml 校验失败，消息带字段路径，例如 `jobs[1].timeout`；agent 任务写了命令字段、命令任务写了 agent 字段也走这里 | `jobs.spec.parse_jobs_file` |
+| `jobs.unknown_persona` | agent 任务的 `persona` 不是已有角色，这次运行记失败 | `agent.unattended.UnattendedAgent` |
+| `jobs.agent_rounds_exceeded` | agent 任务超过 `max_rounds` 轮还没给出结果，这次运行记失败 | `agent.unattended.UnattendedAgent` |
+| `jobs.agent_cancelled` | agent 任务被取消（超时或 larkBot 退出），运行记超时或中断 | `agent.unattended.UnattendedAgent` |
+| `jobs.agent_unavailable` | 调度器没有接入 agent（只在测试和单独启动 jobs 时出现） | `jobs.wiring.UnavailableAgentSession` |
 | `jobs.invalid_duration` | 时长格式不是 `30s` `15m` `3h` `1d` | `jobs.schedule.parse_duration` |
 | `jobs.invalid_schedule` | cron 或 `every` 写法无效 | `jobs.schedule.parse_schedule` |
 | `jobs.unknown_job` | 没有这个任务 id，或 jobs.yaml 不存在 | `jobs.service`、`jobs.store.set_enabled`、`jobs.store.remove` |
@@ -227,6 +231,13 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 - 恢复时只有开机标识和进程组组长的启动时间（`ps -o lstart=`）都与记录一致才发信号；缺失或不一致一律不发信号
 - 停摆计时从循环第一次看到任务处于启用状态开始算：重启或 `/resume` 都会重新计时，所以只会推迟停摆提醒，不会凭空产生
 - `running` 行记录进程组 id 和开机标识（`sysctl -n kern.boottime`，启动时读一次）。启动恢复时（被中断的运行记为 `interrupted`）只有开机标识与当前相同才向进程组发信号；机器重启过（标识不同）、旧行没有标识、或读不到当前标识时，只把这行标成 interrupted，绝不发信号，避免误杀复用了进程组 id 的无关进程
+- agent 任务（`type: agent`）由 `jobs.agent_runner.AgentJobRunner` 跑，它通过端口 `jobs.ports.AgentSession` 调 `agent.unattended.UnattendedAgent`，`jobs/` 不导入 `agent`、`tools`、`llm`。没有进程组：`running` 行的进程组为空，恢复时只标 interrupted；超时和退出都靠取消事件，在轮与轮之间、以及工具子进程上生效
+- 无人值守时只给 `agent.unattended.UNATTENDED_READS` 白名单里、且角色已加载的只读工具；新加的读工具要逐个确认没有副作用（不写本地文件、不发消息、不改状态）再加进去。扩展工具一律不给；`recall_memory` 也不给（对话记忆可能被带到共享文档或网上）。读工具的参数不能以 `@` 或 `-` 开头（lark-cli 会把 `@路径` 当本地文件读）。`allow_web: true` 时再加 `web_search`、`web_read`、`web_research`（任何联网调用都可能把读到的数据带出去，所以默认关）
+- 写操作只放行 `allow_write` 授权的写法，内容按白名单检查，不按黑名单：`create_doc` 和 `append_doc`（`edit_doc` 的 `command=append`，不能带块 id 或替换参数）必须 `doc_format=markdown`，标题和内容里不能有 `<`、`@`、`![`，没开 `allow_web` 时不能有 `://`（lark-cli 和飞书会去取 XML 里的本地文件、远程图片和链接预览）；`append_sheet_rows` 只放行 `sheet_write` 的 `mode=append`，不能带 `start_cell`，`columns`、`data`、`dtypes`、`formats` 必须是数组或对象（不能是 JSON 文本，否则检查看不到单元格），任何文本不能以 `=` `+` `-` `@` 开头。追加目标按 `jobs.spec.parse_target` 解析成类型和 token 后精确比对（完整链接或裸 token，多余的路径段直接拒绝），文档目标只给文档追加，表格目标只给表格追加。其余调用回给模型「不允许」，不执行。没有计划确认和高危确认
+- `web_read` 只读 http 和 https，并且拒绝解析到本机、内网、链路本地或保留地址的网址，跳转后的地址也检查；对话里也一样。已知限制：检查和连接之间的 DNS 变化（DNS rebinding）挡不住
+- agent 任务不写对话记忆：不记消息、不算工具调用次数、不写文档索引；工具缓存用这次运行自己的会话 `job:<id>:<run_id>`，运行结束就清掉，下次运行不会读到上次的缓存
+- agent 的结果原样作为卡片发给你（`agent_result`）：定时运行时回复正好是 `NO_UPDATE` 或为空就不发；`notify.on_result` 为 `changed` 时和上一次有内容的成功结果相同就不发；手动「立即运行」总是发，没内容时卡片写「这次没有值得汇报的新内容」
+- 已知限制：退出时取消只在两轮之间和工具子进程上生效，一次正在进行的 LLM 请求要等它返回，可能超过 launchd 的退出等待被强杀；这时 `running` 行在下次启动时标成 interrupted
 
 ## 例外记录
 

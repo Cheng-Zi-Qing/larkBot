@@ -24,7 +24,7 @@ from jobs.interactive_cards import (
 from jobs.model import RunStatus
 from jobs.schedule import CronSchedule, IntervalSchedule
 from jobs.spec import JobsFile
-from tests.builders import T0, build_job, build_run, build_run_at, build_shell_job
+from tests.builders import T0, build_agent_job, build_job, build_run, build_run_at, build_shell_job
 
 SHANGHAI = "Asia/Shanghai"
 LATER = T0 + timedelta(hours=1)
@@ -298,3 +298,29 @@ def test_schedules_and_commands_read_naturally() -> None:
     assert describe_schedule(IntervalSchedule(timedelta(seconds=90))) == "每 90 秒"
     assert describe_command(build_job(command=("echo", "a b"))) == "echo 'a b'"
     assert describe_command(build_shell_job("ls | wc")) == "ls | wc"
+
+
+def test_detail_of_an_agent_job_shows_what_it_does_and_may_write() -> None:
+    job = build_agent_job(
+        persona="analyst",
+        allow_write=("create_doc", "append_sheet_rows"),
+        write_targets=("shtA",),
+        notify={"on_result": "changed"},
+    )
+
+    text = markdown_of(job_detail_card(job, runs=[], timezone=SHANGHAI, running=False))
+
+    assert "**类型** agent · **角色** `analyst` · **最多** 15 轮" in text
+    assert "**允许写入** 新建文档、表格追加行 · **联网** 否 · **结果通知** 结果变了才发" in text
+    assert "**追加到** `shtA`" in text
+    assert "汇总今天的日程" in text
+    assert "**命令**" not in text
+
+
+def test_a_read_only_agent_job_says_so() -> None:
+    text = markdown_of(
+        job_detail_card(build_agent_job(), runs=[], timezone=SHANGHAI, running=False)
+    )
+
+    assert "**允许写入** 无（只读） · **联网** 否 · **结果通知** 每次" in text
+    assert "**追加到**" not in text

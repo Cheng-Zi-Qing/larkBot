@@ -163,6 +163,20 @@ def change_failed_card(change: JobChange, *, message: str) -> Card:
     )
 
 
+def _targets_line(job: JobSpec) -> str:
+    if not job.write_targets:
+        return ""
+    return "**追加到** " + "、".join(f"`{target}`" for target in job.write_targets) + "\n"
+
+
+AGENT_WRITE_LABELS = {
+    "create_doc": "新建文档",
+    "append_doc": "文档末尾追加",
+    "append_sheet_rows": "表格追加行",
+}
+AGENT_RESULT_LABELS = {"always": "每次", "changed": "结果变了才发", "never": "不发"}
+
+
 def closed_card(*, title: str, reason: str) -> Card:
     return build_card(title=title, template="grey", elements=[markdown_element(reason)])
 
@@ -200,7 +214,20 @@ def _job_facts(job: JobSpec) -> str:
     return (
         f"**任务** {escape_markdown(job.name)} `{job.id}`\n"
         f"**计划** {describe_schedule(job.schedule)} · **超时** {_describe_duration(job.timeout)}\n"
-        f"**命令**\n{code_block(describe_command(job))}"
+        f"{_job_body(job)}"
+    )
+
+
+def _job_body(job: JobSpec) -> str:
+    if not job.is_agent:
+        return f"**命令**\n{code_block(describe_command(job))}"
+    writes = "、".join(AGENT_WRITE_LABELS[grant] for grant in job.allow_write) or "无（只读）"
+    return (
+        f"**类型** agent · **角色** `{job.persona}` · **最多** {job.max_rounds} 轮\n"
+        f"**允许写入** {writes} · **联网** {'是' if job.allow_web else '否'} · "
+        f"**结果通知** {AGENT_RESULT_LABELS[job.notify.on_result]}\n"
+        f"{_targets_line(job)}"
+        f"**要做的事**\n{code_block(job.prompt or '')}"
     )
 
 

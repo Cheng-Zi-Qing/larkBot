@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import time, timedelta
 from typing import Any, Literal
@@ -17,8 +18,43 @@ DEFAULT_DIGEST_AT = time(9, 0)
 DEFAULT_TIMEOUT = timedelta(minutes=30)
 DEFAULT_REPEAT_EVERY = 6
 JOB_ID_PATTERN = r"^[a-z0-9-]+$"
-AGENT_NOT_SUPPORTED = "agent 任务还没支持"
+DEFAULT_PERSONA = "assistant"
+DEFAULT_MAX_ROUNDS = 15
+MAX_ROUNDS_LIMIT = 40
+PERSONA_PATTERN = r"^[a-z_]+$"
+NO_UPDATE = "NO_UPDATE"
+COMMAND_ONLY_FIELDS = ("command", "shell", "cwd", "env_file", "env")
+AGENT_ONLY_FIELDS = ("prompt", "persona", "allow_write", "write_targets", "allow_web", "max_rounds")
+APPEND_GRANTS = frozenset({"append_doc", "append_sheet_rows"})
 VALUE_ERROR_PREFIX = "Value error, "
+
+
+DOC_KINDS = frozenset({"docx", "wiki"})
+SHEET_KINDS = frozenset({"sheets"})
+BARE_TOKEN = re.compile(r"[A-Za-z0-9]{10,}")
+TARGET_URL = re.compile(
+    r"https://[A-Za-z0-9.-]+/(?P<kind>docx|wiki|sheets)/(?P<token>[A-Za-z0-9]{10,})/?"
+    r"(?:\?[^/#]*)?(?:#[^/]*)?"
+)
+
+
+@dataclass(frozen=True)
+class Target:
+    kind: str | None
+    token: str
+
+
+def parse_target(value: object) -> Target | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    bare = BARE_TOKEN.fullmatch(text)
+    if bare:
+        return Target(kind=None, token=bare.group(0))
+    found = TARGET_URL.fullmatch(text)
+    if not found:
+        return None
+    return Target(kind=found.group("kind"), token=found.group("token"))
 
 
 class NotifySpec(BaseModel):
@@ -28,6 +64,7 @@ class NotifySpec(BaseModel):
     on_recovery: bool = True
     on_success: bool = False
     repeat_every: int = Field(default=DEFAULT_REPEAT_EVERY, ge=1)
+    on_result: Literal["always", "changed", "never"] = "always"
 
 
 class JobSpec(BaseModel):
@@ -35,7 +72,7 @@ class JobSpec(BaseModel):
 
     id: str = Field(pattern=JOB_ID_PATTERN)
     name: str
-    type: Literal["command"]
+    type: Literal["command", "agent"]
     schedule: Schedule
     command: tuple[str, ...] | None = None
     shell: str | None = None
@@ -44,15 +81,18 @@ class JobSpec(BaseModel):
     env: dict[str, str] = Field(default_factory=dict)
     timeout: timedelta = DEFAULT_TIMEOUT
     expect_success_within: timedelta | None = None
+    prompt: str | None = Field(default=None, min_length=1)
+    persona: str = Field(default=DEFAULT_PERSONA, pattern=PERSONA_PATTERN)
+    allow_write: tuple[Literal["create_doc", "append_doc", "append_sheet_rows"], ...] = ()
+    write_targets: tuple[str, ...] = ()
+    allow_web: bool = False
+    max_rounds: int = Field(default=DEFAULT_MAX_ROUNDS, ge=1, le=MAX_ROUNDS_LIMIT)
     notify: NotifySpec = NotifySpec()
     enabled: bool = True
 
-    @field_validator("type", mode="before")
-    @classmethod
-    def reject_agent_type(cls, job_type: Any) -> Any:
-        if job_type == "agent":
-            raise ValueError(AGENT_NOT_SUPPORTED)
-        return job_type
+    @property
+    def is_agent(self) -> bool:
+        return self.type == "agent"
 
     @field_validator("schedule", mode="before")
     @classmethod
@@ -77,10 +117,46 @@ class JobSpec(BaseModel):
         return parsed.value
 
     @model_validator(mode="after")
-    def require_exactly_one_command_form(self) -> JobSpec:
-        if (self.command is None) == (self.shell is None):
-            raise ValueError("command 和 shell 必须且只能写一个")
+    def require_fields_of_its_type(self) -> JobSpec:
+        if self.is_agent:
+            _require_agent_fields(self)
+        else:
+            _require_command_fields(self)
         return self
+
+
+def _require_agent_fields(job: JobSpec) -> None:
+    misplaced = [name for name in COMMAND_ONLY_FIELDS if name in job.model_fields_set]
+    if misplaced:
+        raise ValueError(f"agent 任务不能写 {'、'.join(misplaced)}")
+    if job.prompt is None:
+        raise ValueError("agent 任务必须写 prompt")
+    if job.notify.on_success:
+        raise ValueError("agent 任务用 notify.on_result 控制结果通知，不能写 on_success")
+    unreadable = [target for target in job.write_targets if parse_target(target) is None]
+    if unreadable:
+        raise ValueError(
+            f"write_targets 看不懂：{'、'.join(unreadable)}。"
+            "写文档或表格的完整链接（/docx/、/wiki/、/sheets/ 后面跟 token），或者直接写 token"
+        )
+    appends = APPEND_GRANTS.intersection(job.allow_write)
+    if appends and not job.write_targets:
+        raise ValueError(
+            f"allow_write 有 {'、'.join(sorted(appends))} 时"
+            "要在 write_targets 里写明追加到哪些文档或表格"
+        )
+    if job.write_targets and not appends:
+        raise ValueError("write_targets 只在 allow_write 有 append_doc 或 append_sheet_rows 时使用")
+
+
+def _require_command_fields(job: JobSpec) -> None:
+    misplaced = [name for name in AGENT_ONLY_FIELDS if name in job.model_fields_set]
+    if "on_result" in job.notify.model_fields_set:
+        misplaced.append("notify.on_result")
+    if misplaced:
+        raise ValueError(f"命令任务不能写 {'、'.join(misplaced)}")
+    if (job.command is None) == (job.shell is None):
+        raise ValueError("command 和 shell 必须且只能写一个")
 
 
 class JobsFile(BaseModel):

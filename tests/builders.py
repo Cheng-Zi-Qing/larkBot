@@ -18,6 +18,14 @@ BASE_JOB = JobSpec(
     command=("echo", "hi"),
 )
 
+BASE_AGENT_JOB = JobSpec(
+    id="job-a",
+    name="Agent A",
+    type="agent",
+    schedule=CronSchedule("30 8 * * *"),
+    prompt="汇总今天的日程",
+)
+
 BASE_RUN = RunRecord(
     run_id="run-1",
     job_id="job-a",
@@ -33,6 +41,10 @@ BASE_RUN = RunRecord(
 
 def build_job(**overrides: Any) -> JobSpec:
     return replace_job(BASE_JOB, **overrides)
+
+
+def build_agent_job(**overrides: Any) -> JobSpec:
+    return replace_job(BASE_AGENT_JOB, **overrides)
 
 
 def build_shell_job(script: str, **overrides: Any) -> JobSpec:

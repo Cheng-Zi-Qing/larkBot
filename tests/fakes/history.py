@@ -8,7 +8,7 @@ from jobs.model import RunningRun, RunRecord, RunStatus
 class InMemoryRunHistory:
     def __init__(self) -> None:
         self.runs: list[RunRecord] = []
-        self.groups: dict[str, int] = {}
+        self.groups: dict[str, int | None] = {}
         self.boots: dict[str, str | None] = {}
         self.leaders: dict[str, str | None] = {}
 
@@ -23,7 +23,7 @@ class InMemoryRunHistory:
         self,
         run: RunRecord,
         *,
-        process_group_id: int,
+        process_group_id: int | None,
         boot_id: str | None = None,
         leader_started: str | None = None,
     ) -> None:

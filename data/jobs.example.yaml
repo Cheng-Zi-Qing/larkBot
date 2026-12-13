@@ -28,3 +28,22 @@ jobs:
     type: command
     schedule: {every: 15m}
     command: ["echo", "alive"]
+
+  - id: weekday-brief
+    name: 工作日简报
+    type: agent
+    schedule: "30 8 * * 1-5"
+    persona: assistant
+    prompt: 汇总我今天的日程、未完成的待办和未读的重要邮件，按轻重缓急排好
+    timeout: 10m
+    notify: {on_result: always}
+    enabled: false
+
+  - id: weekly-report-doc
+    name: 每周一把周报写进飞书文档
+    type: agent
+    schedule: "0 9 * * 1"
+    prompt: 整理上周完成的任务和会议纪要，写成周报，新建一篇飞书文档
+    allow_write: [create_doc]
+    notify: {on_result: always}
+    enabled: false

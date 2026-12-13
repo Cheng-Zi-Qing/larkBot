@@ -112,6 +112,34 @@ jobs:
 - **运行记录表** `job_runs`：run_id、job_id、scheduled_at、started_at、finished_at、status（ok / failed / timeout / skipped_overlap / missed / crashed / interrupted，运行中的行是 running）。interrupted 表示 larkBot 重启或退出时被中断：它既不算失败也不算成功，不打断连续失败计数、exit_code、output_tail、trigger（schedule / manual / catchup）
 - **agent 任务**：用独立的会话（`job:<id>`），不碰你的对话历史和记忆；轮数上限单独配置。默认只开放只读工具，因为无人值守时没人能确认写操作。如果任务确实需要写，比如"每周一把周报写进飞书文档"，要在 YAML 里用 `allow_write` 明确列出允许的操作，而且只能是不会破坏已有内容的写法：新建文档、在文档末尾追加、往表格追加行。整篇覆盖、删除、发消息、发邮件在无人值守时一律禁止。`allow_write` 也属于第 6 节说的需要确认码的改动
 
+实现时的调整（PR 13a，agent 任务）：
+- PR 13 拆成两个：13a 是 agent 任务本身（这次），13b 是用说话新增、修改任务
+- 字段：`prompt`（必填）、`persona`（默认 assistant）、`max_rounds`（默认 15，上限 40）、`allow_write`（`create_doc`、`append_doc`、`append_sheet_rows`）、`notify.on_result`（`always` 默认、`changed`、`never`）。agent 任务不能写 `command`、`shell`、`cwd`、`env_file`、`env` 和 `notify.on_success`；命令任务不能写 agent 的字段
+- 无人值守的循环是单独写的（`agent/unattended.py`），不复用对话的 agent 循环：对话循环里有计划确认、高危确认和记忆写入，定时任务一个都用不上。工具只给只读的，加上 `allow_write` 授权的新建或追加写法；不在范围里的调用回给模型「不允许」，不执行
+- 任务的角色由任务自己的 `persona` 决定，不读、也不改对话里的当前角色，所以没用上 12c 设想的 ContextVar
+- S6：agent 任务不写对话记忆；工具缓存按运行分会话（`job:<id>:<run_id>`），运行完清掉。原计划是每个任务一个会话 `job:<id>`，但缓存没有过期时间，按任务共用的话第二天会读到前一天的缓存
+- agent 运行没有进程组，`running` 行的进程组为空；超时和退出用取消事件停下
+- 结果用单独的卡片发（`agent_result`），回复是 `NO_UPDATE` 或空时不发；手动「立即运行」总是发结果
+- 审查后收紧（无人值守时没人能把关，被网页、邮件里的指令带偏也不能造成破坏）：
+  - 只读工具改成白名单，不再按 category 推断：`drive_download`、`drive_export` 会把文件写到模型指定的本地路径（比如 `tools_custom/`，下次启动会被当代码加载），扩展工具默认也是 read 类，都不给
+  - 联网工具默认不给，任务写 `allow_web: true` 才给：任务能读你的邮件和文档时，任何联网调用都可能把内容带出去
+  - 追加只能写到任务 `write_targets` 里列出的文档或表格，防止被带偏后往团队共享文档里追加内容
+  - `edit_doc` 的追加按 `command=append` 判断（之前误按不存在的 `mode` 判断，覆盖和删除都能通过）；`append_sheet` 不再放行，表格追加只走 `sheet_write` 的 `mode=append` 且不带 `start_cell`
+  - 写入的文本不能以 `@` 开头（lark-cli 会读本地文件）、不能以 `=` 开头（公式）、不能有 @提及和 `src=`
+  - `web_read` 只读 http 和 https，对话里也一样（之前 `file://` 能读本机文件，这个问题在 13a 之前就有）
+  - agent 任务不写文档索引（之前读过的文档会记在你的对话会话名下，`recall_memory` 能搜到）
+  - 手动「立即运行」的结果是 NO_UPDATE 时也回一张卡片；`changed` 跳过 NO_UPDATE 的运行，和上一次有内容的结果比
+- 第二次安全审查后再收紧：
+  - 写入内容从黑名单改成白名单：文档只能写纯文本 Markdown（`doc_format=markdown`，不能有 `<`、`@`、`![`），因为 lark-cli 的 XML 和 Markdown 里有好几种引用本地文件的写法（`<source path="@./.env">`、`![](@./…)` 等），黑名单列不全；没开 `allow_web` 时内容里也不能有网址，因为远程图片和链接预览会被 lark-cli 或飞书去请求，等于把数据带出去
+  - 表格：`columns`、`data` 等必须直接给数组，不能是 JSON 文本（之前检查看到的是整串文本，单元格里的公式漏过去了）；单元格不能以 `=` `+` `-` `@` 开头
+  - `write_targets` 在 jobs.yaml 校验时就解析成「类型 + token」，看不懂的直接报错；调用时同样解析后精确比对，`/docx/别人的文档/目标token` 这种多一段路径的写法会被拒绝
+  - 读工具的参数不能以 `@` 或 `-` 开头（lark-cli 的 JSON 参数支持 `@文件`）
+  - `recall_memory` 不再给无人值守任务
+  - `web_read` 拒绝本机、内网和保留地址（含跳转后的地址），防止联网任务被带去探测你 Mac 和局域网里的服务
+- 已知的行为串扰：任务追加文档也会记进撤销日志（`chat_id` 为空），你在对话里不指定文档说「撤销」时，可能撤的是任务写的那次
+- 没做：agent 任务的轮数之外的费用上限；运行日志只存在运行记录里（最多 64KB），不写 `data/job-logs/`；退出时正在进行的 LLM 请求不能中断
+- 已确认：`mail +message` 是只读的，读邮件不会把它标成已读（改已读状态要用 `+message-modify`）
+
 ## 5. 提醒规则（`jobs/policy.py`，纯函数，有性质测试）
 
 | 情况 | 行为 |
