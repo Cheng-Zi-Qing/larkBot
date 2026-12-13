@@ -6,7 +6,7 @@ from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from jobs.model import RunRecord, RunStatus
-from jobs.spec import JobSpec
+from jobs.spec import NO_UPDATE, JobSpec
 
 type Card = dict[str, Any]
 type Template = Literal["blue", "green", "red", "orange", "grey", "turquoise"]
@@ -15,6 +15,9 @@ TIME_FORMAT = "%m-%d %H:%M"
 FAILURE_REPORT_LINES = 30
 SUCCESS_REPORT_LINES = 15
 OUTPUT_CHARS_IN_CARD = 3000
+AGENT_RESULT_CHARS = 8000
+QUIET_RESULT = "这次没有值得汇报的新内容。"
+TRUNCATED_NOTE = "\n\n（结果太长，只显示前一部分）"
 FENCE = "```"
 SPLIT_FENCE = "`\u200b`\u200b`"
 NO_JOBS_TEXT = "没有配置任何任务"
@@ -62,6 +65,26 @@ def success_card(*, job: JobSpec, run: RunRecord, timezone: str) -> Card:
         elements=[
             markdown_element(_run_facts(run, timezone)),
             markdown_element(output_block(run.output_tail, SUCCESS_REPORT_LINES)),
+        ],
+    )
+
+
+def agent_result_card(*, job: JobSpec, run: RunRecord, timezone: str) -> Card:
+    result = run.output_tail.strip()
+    if not result or result == NO_UPDATE:
+        result = QUIET_RESULT
+    if len(result) > AGENT_RESULT_CHARS:
+        result = result[:AGENT_RESULT_CHARS] + TRUNCATED_NOTE
+    return build_card(
+        title=job.name,
+        template="blue",
+        elements=[
+            markdown_element(result),
+            hr_element(),
+            markdown_element(
+                f"<font color='grey'>定时任务 · {format_local(run.started_at, timezone)} · "
+                f"耗时 {run.duration_seconds:.0f} 秒</font>"
+            ),
         ],
     )
 

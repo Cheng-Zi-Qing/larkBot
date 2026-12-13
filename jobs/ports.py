@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Protocol
 
-from jobs.model import Alert, RunningRun, RunRecord, RunTrigger
+from jobs.model import AgentRequest, Alert, RunningRun, RunRecord, RunTrigger
 from jobs.spec import JobsFile, JobSpec
 from shared.result import Result
 
@@ -24,7 +25,7 @@ class RunHistory(Protocol):
         self,
         run: RunRecord,
         *,
-        process_group_id: int,
+        process_group_id: int | None,
         boot_id: str | None = None,
         leader_started: str | None = None,
     ) -> None: ...
@@ -50,8 +51,12 @@ class CommandRunner(Protocol):
         run_id: str,
         trigger: RunTrigger,
         scheduled_at: datetime,
-        on_start: Callable[[int], None],
+        on_start: Callable[[int | None], None],
     ) -> RunRecord: ...
+
+
+class AgentSession(Protocol):
+    def run(self, request: AgentRequest, *, cancel: threading.Event) -> Result[str]: ...
 
 
 class ProcessGroups(Protocol):

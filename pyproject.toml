@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.15.0"
+version = "0.16.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -165,7 +165,7 @@ name = "jobs layers point inward"
 type = "layers"
 layers = [
     "jobs.wiring",
-    "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.process_groups | jobs.healthcheck",
+    "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.agent_runner | jobs.process_groups | jobs.healthcheck",
     "jobs.service",
     "jobs.ports",
     "jobs.policy | jobs.views | jobs.interactive_cards",
@@ -197,6 +197,7 @@ forbidden_modules = [
     "jobs.process_groups",
     "jobs.notify",
     "jobs.runner",
+    "jobs.agent_runner",
     "jobs.healthcheck",
     "jobs.loop",
     "jobs.wiring",
@@ -218,6 +219,7 @@ forbidden_modules = [
     "jobs.process_groups",
     "jobs.notify",
     "jobs.runner",
+    "jobs.agent_runner",
     "jobs.healthcheck",
     "jobs.loop",
     "jobs.wiring",

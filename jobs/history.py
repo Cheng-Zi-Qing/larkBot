@@ -71,7 +71,7 @@ class SqliteRunHistory:
         self,
         run: RunRecord,
         *,
-        process_group_id: int,
+        process_group_id: int | None,
         boot_id: str | None = None,
         leader_started: str | None = None,
     ) -> None:

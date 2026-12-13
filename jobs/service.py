@@ -96,7 +96,7 @@ class JobsService:
         self._closing = False
         self._lock = threading.Lock()
         self._claimed: set[str] = set()
-        self._active_groups: dict[str, int] = {}
+        self._active_groups: dict[str, int | None] = {}
         self._interrupted_run_ids: set[str] = set()
         self._stall_alerted: set[str] = set(_load_list(state.get(STALL_ALERTED_KEY)))
         self._enabled_since = _load_moments(state.get(ENABLED_SINCE_KEY))
@@ -170,7 +170,7 @@ class JobsService:
         with self._lock:
             active = dict(self._active_groups)
             self._interrupted_run_ids.update(active)
-        self._process_groups.terminate(list(active.values()))
+        self._process_groups.terminate([group for group in active.values() if group is not None])
         self._state.set(HEARTBEAT_KEY, self._clock.now().isoformat())
 
     def recover_interrupted(self) -> None:
@@ -507,7 +507,7 @@ class JobsService:
         run_id: str,
         trigger: RunTrigger,
         scheduled_at: datetime,
-        group_id: int,
+        group_id: int | None,
     ) -> None:
         now = self._clock.now()
         with self._lock:
@@ -530,7 +530,7 @@ class JobsService:
             ),
             process_group_id=group_id,
             boot_id=self._boot_id,
-            leader_started=self._process_start(group_id),
+            leader_started=None if group_id is None else self._process_start(group_id),
         )
 
     def _crashed(
@@ -651,9 +651,9 @@ class JobsService:
 def _effective_job(job: JobSpec, trigger: RunTrigger) -> JobSpec:
     if trigger is not RunTrigger.MANUAL:
         return job
-    notify = job.notify.model_copy(
-        update={"on_success": True, "on_failure": True, "repeat_every": 1}
-    )
+    loud: dict[str, object] = {"on_failure": True, "repeat_every": 1}
+    loud.update({"on_result": "always"} if job.is_agent else {"on_success": True})
+    notify = job.notify.model_copy(update=loud)
     return job.model_copy(update={"notify": notify})
 
 

@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import FrameType
 
+from agent.unattended import UnattendedAgent
 from bot import job_control, jobs_commands
 from bot.card_actions import CardListener, start_card_listener
 from bot.job_changes import PendingJobChanges
@@ -88,6 +89,7 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
         boot_id=SysctlBootId().current,
         process_start=PsStartTime().start_time,
         parent_env=env,
+        agent_session=UnattendedAgent(),
     )
     jobs_commands.install(running.service)
     control = build_job_control(running.service, loaded.value)

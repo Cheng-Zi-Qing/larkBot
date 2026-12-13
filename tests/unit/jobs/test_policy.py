@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from jobs.model import Alert, AlertKind, RunRecord, RunStatus
+from jobs.model import Alert, AlertKind, RunRecord, RunStatus, RunTrigger
 from jobs.policy import (
     OVERLAP_ALERT_INTERVAL,
     SUCCESS_REPORT_LINES,
@@ -14,7 +15,7 @@ from jobs.policy import (
     decide_run_alerts,
     decide_stall_alert,
 )
-from tests.builders import T0, build_job, build_run, build_run_at
+from tests.builders import T0, build_agent_job, build_job, build_run, build_run_at
 
 HOUR = timedelta(hours=1)
 FAILURES = [RunStatus.FAILED, RunStatus.TIMEOUT, RunStatus.CRASHED]
@@ -420,3 +421,94 @@ def test_interrupted_runs_never_change_the_alerts_for_a_run(
     assert decide_run_alerts(run, previous=mixed, job=job) == decide_run_alerts(
         run, previous=plain, job=job
     )
+
+
+def test_an_agent_result_is_sent_as_its_own_card() -> None:
+    run = build_run(status=RunStatus.OK, exit_code=None, output_tail="## 今日日程\n- 10:00 周会\n")
+
+    [alert] = decide_run_alerts(run, previous=[], job=build_agent_job(name="简报"))
+
+    assert alert.kind is AlertKind.AGENT_RESULT
+    assert alert.text == "简报\n## 今日日程\n- 10:00 周会"
+    assert alert.idempotency_key == "job:run-1:agent_result"
+    assert alert.card_json is not None
+    assert "10:00 周会" in alert.card_json
+
+
+@pytest.mark.parametrize("output", ["NO_UPDATE", "  NO_UPDATE\n", "", "   "])
+def test_an_agent_with_nothing_to_say_stays_quiet(output: str) -> None:
+    run = build_run(status=RunStatus.OK, output_tail=output)
+
+    assert decide_run_alerts(run, previous=[], job=build_agent_job()) == []
+
+
+def test_an_agent_set_to_never_stays_quiet() -> None:
+    run = build_run(status=RunStatus.OK, output_tail="结果")
+
+    assert (
+        decide_run_alerts(run, previous=[], job=build_agent_job(notify={"on_result": "never"}))
+        == []
+    )
+
+
+def test_a_changed_only_agent_skips_a_repeat_of_its_last_result() -> None:
+    job = build_agent_job(notify={"on_result": "changed"})
+    history = [
+        build_run_at(T0 + HOUR, run_id="old-2", status=RunStatus.INTERRUPTED, output_tail=""),
+        build_run_at(T0, run_id="old-1", status=RunStatus.OK, output_tail="A 涨了\n"),
+    ]
+
+    same = next_run(history, RunStatus.OK, output_tail="A 涨了")
+    changed = next_run(history, RunStatus.OK, output_tail="A 跌了")
+
+    assert decide_run_alerts(same, previous=history, job=job) == []
+    assert kinds(decide_run_alerts(changed, previous=history, job=job)) == [AlertKind.AGENT_RESULT]
+    assert kinds(decide_run_alerts(same, previous=[], job=job)) == [AlertKind.AGENT_RESULT]
+
+
+def test_a_recovered_agent_reports_recovery_and_its_result() -> None:
+    history = history_newest_first([RunStatus.FAILED])
+    run = next_run(history, RunStatus.OK, output_tail="恢复后的结果")
+
+    assert kinds(decide_run_alerts(run, previous=history, job=build_agent_job())) == [
+        AlertKind.RECOVERY,
+        AlertKind.AGENT_RESULT,
+    ]
+
+
+def test_a_failed_agent_run_alerts_like_a_command() -> None:
+    run = build_run(
+        status=RunStatus.FAILED, exit_code=None, output_tail="jobs.agent_failed: 超出轮数"
+    )
+
+    assert kinds(decide_run_alerts(run, previous=[], job=build_agent_job())) == [AlertKind.FAILURE]
+
+
+@given(st.text(max_size=50))
+def test_a_never_agent_never_sends_a_result(output: str) -> None:
+    run = build_run(status=RunStatus.OK, output_tail=output)
+    job = build_agent_job(notify={"on_result": "never"})
+
+    assert AlertKind.AGENT_RESULT not in kinds(decide_run_alerts(run, previous=[], job=job))
+
+
+def test_a_manual_run_with_nothing_to_say_still_answers() -> None:
+    run = build_run(status=RunStatus.OK, trigger=RunTrigger.MANUAL, output_tail="NO_UPDATE")
+
+    [alert] = decide_run_alerts(run, previous=[], job=build_agent_job())
+
+    assert alert.kind is AlertKind.AGENT_RESULT
+    assert alert.card_json is not None
+    assert "这次没有值得汇报的新内容" in alert.card_json
+
+
+def test_a_changed_only_agent_compares_with_its_last_real_result() -> None:
+    job = build_agent_job(notify={"on_result": "changed"})
+    history = [
+        build_run_at(T0 + HOUR, run_id="old-2", status=RunStatus.OK, output_tail="NO_UPDATE"),
+        build_run_at(T0, run_id="old-1", status=RunStatus.OK, output_tail="A 涨了"),
+    ]
+
+    same = next_run(history, RunStatus.OK, output_tail="A 涨了")
+
+    assert decide_run_alerts(same, previous=history, job=job) == []
