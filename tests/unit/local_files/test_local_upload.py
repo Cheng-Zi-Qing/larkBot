@@ -36,7 +36,7 @@ def error_code(result: object) -> str:
 def test_an_absolute_path_to_a_plain_file_can_be_uploaded(home: Path) -> None:
     path = home / "Pictures" / "chart.png"
 
-    assert reader.check_upload(access_for(home), f" {path} ") == Ok(path)
+    assert reader.check_upload(access_for(home), str(path)) == Ok(path)
 
 
 @pytest.mark.parametrize("path_text", ["", "~/Pictures/chart.png", "Pictures/chart.png"])
@@ -86,3 +86,17 @@ def test_a_file_too_large_to_upload_is_refused(home: Path, monkeypatch: pytest.M
 
     path = home / "Pictures" / "chart.png"
     assert error_code(reader.check_upload(access_for(home), str(path))) == "local.too_large"
+
+
+@pytest.mark.parametrize("suffix", [" ", "\n", "\u200b", "\t"])
+def test_a_path_with_padding_or_hidden_characters_is_refused(home: Path, suffix: str) -> None:
+    path = f"{home / 'Pictures' / 'chart.png'}{suffix}"
+
+    assert error_code(reader.check_upload(access_for(home), path)) == "local.hidden_characters"
+
+
+def test_a_gpg_private_key_is_refused(home: Path) -> None:
+    path = home / "Pictures" / "secret-key.asc"
+    path.write_bytes(b"-----BEGIN PGP PRIVATE KEY BLOCK-----\nabc\n")
+
+    assert error_code(reader.check_upload(access_for(home), str(path))) == "local.denied"

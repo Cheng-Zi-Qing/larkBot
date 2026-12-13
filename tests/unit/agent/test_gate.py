@@ -196,3 +196,49 @@ def test_an_upload_from_a_forbidden_path_refuses_the_round(tmp_path: Path) -> No
     fine = [call("doc_insert_media", {"doc": "D1", "file": str(home / "chart.png")})]
     assert build_upload_refusals(fine, access) is None
     assert build_upload_refusals([call("read_doc")], access) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        (
+            "drive_upload",
+            {"file": "/Users/me/a.pdf", "folder_token": "fld1", "name": "周报.pdf"},
+            "创建 — 上传文件（文件夹 fld1；名字 周报.pdf；本机文件 /Users/me/a.pdf）",
+        ),
+        (
+            "drive_import",
+            {"file": "/Users/me/a.md", "name": "笔记"},
+            "创建 — 导入文档（名字 笔记；本机文件 /Users/me/a.md）",
+        ),
+        (
+            "record_upload_attachment",
+            {
+                "base_token": "bas1",
+                "table_id": "tbl1",
+                "record_id": "rec1",
+                "field_id": "附件",
+                "file": "/Users/me/a.png",
+            },
+            "创建 — 上传附件（多维表格 bas1；表 tbl1；记录 rec1；本机文件 /Users/me/a.png）",
+        ),
+    ],
+)
+def test_every_upload_shows_its_target_and_local_file(
+    name: str, arguments: dict[str, Any], expected: str
+) -> None:
+    upload = call(name, arguments)
+
+    assert classify_round([upload], confirmed_plan(), set()) is RoundType.HITL_PAUSE
+    assert describe_tool_action(name, arguments, "create") == expected
+
+
+@pytest.mark.parametrize("name", ["drive_upload", "drive_import", "record_upload_attachment"])
+def test_every_upload_checks_its_local_path(name: str, tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    access = LocalAccess(home=home, roots=(home,), private_paths=())
+
+    refused = build_upload_refusals([call(name, {"file": ".env"})], access)
+
+    assert refused is not None
+    assert "要上传的文件得写完整路径" in refused[0]["content"]

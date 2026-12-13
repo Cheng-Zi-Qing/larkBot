@@ -19,7 +19,22 @@ type ToolResultBlock = dict[str, Any]
 PLAN_FREE_ROUNDS = 2
 TARGET_CHARS = 50
 PREVIEW_CHARS = 30
-UPLOAD_TOOLS: Mapping[str, str] = {"doc_insert_media": "update"}
+UPLOAD_TOOLS: Mapping[str, str] = {
+    "doc_insert_media": "update",
+    "drive_upload": "create",
+    "drive_import": "create",
+    "record_upload_attachment": "create",
+}
+UPLOAD_TARGETS: Mapping[str, tuple[tuple[str, str], ...]] = {
+    "doc_insert_media": (("doc", "文档"),),
+    "drive_upload": (("folder_token", "文件夹"), ("name", "名字")),
+    "drive_import": (("folder_token", "文件夹"), ("name", "名字")),
+    "record_upload_attachment": (
+        ("base_token", "多维表格"),
+        ("table_id", "表"),
+        ("record_id", "记录"),
+    ),
+}
 UPLOAD_PATH_KEY = "file"
 MAIL_SENT_NOW = "立即发送"
 MAIL_DRAFT_ONLY = "只存草稿"
@@ -182,8 +197,12 @@ def _delivery_description(tool_name: str, tool_input: Mapping[str, Any]) -> str:
         text = _body_summary(_text(tool_input, "text"))
         return f"发到会话 {_text(tool_input, 'chat_id')}；{text}"
     if tool_name in UPLOAD_TOOLS:
-        file_path = _text(tool_input, UPLOAD_PATH_KEY)
-        return f"文档 {_text(tool_input, 'doc')}；本机文件 {file_path}"
+        targets = [
+            f"{label} {_text(tool_input, key)}"
+            for key, label in UPLOAD_TARGETS[tool_name]
+            if _text(tool_input, key)
+        ]
+        return "；".join([*targets, f"本机文件 {_text(tool_input, UPLOAD_PATH_KEY)}"])
     if tool_name == "reply_message":
         text = _body_summary(_text(tool_input, "text"))
         return f"原消息 {_text(tool_input, 'message_id')}；{text}"

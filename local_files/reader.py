@@ -8,6 +8,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from local_files.policy import LocalAccess, name_key
+from shared.hidden_text import has_invisible_characters
 from shared.result import Err, Ok, Result
 
 MAX_LISTED = 200
@@ -25,7 +26,7 @@ BINARY_PROBE_BYTES = 8192
 READ_CHUNK_BYTES = 65_536
 PATH_BUFFER_BYTES = 1024
 OPEN_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
-PRIVATE_KEY_MARK = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+PRIVATE_KEY_MARK = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----")
 SKIPPED_DIRS = frozenset(
     {"node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
 )
@@ -121,7 +122,9 @@ def read_file(
 
 
 def check_upload(access: LocalAccess, path_text: str) -> Result[Path]:
-    text = path_text.strip()
+    text = path_text
+    if text != text.strip() or has_invisible_characters(text) or "\t" in text or "\n" in text:
+        return Err("local.hidden_characters", "要上传的文件路径前后有空白或看不见的字符")
     if not text.startswith("/"):
         return Err("local.not_absolute", f"要上传的文件得写完整路径（以 / 开头），现在是「{text}」")
     found = resolve(access, text)
