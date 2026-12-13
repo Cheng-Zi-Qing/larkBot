@@ -75,6 +75,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 ```
 
   `jobs` 和 `shared` 不能导入 `bot`、`tools`、`memory`、`llm`、`agent`、`config` 等；领域层不碰 sqlite3、subprocess、asyncio、dotenv。`jobs.spec` 是外部输入的边界，用 ruamel.yaml 解析 YAML，这是计划里"领域只导入 pydantic 和 apscheduler"的一处偏离。APScheduler 3 没有类型标注，`jobs.schedule` 用 `importlib` 加载 `CronTrigger`，不加 mypy 覆盖
+- 工具范围：每个内置工具的 `ToolDef.area` 必须是 `tools.TOOL_AREAS` 里的一项（文件对应领域，如 `tools/calendar.py` 是 `calendar`；角色专用工具用角色 key）。角色用 `tool_areas` 加 `tool_categories` 决定加载哪些工具，两者都满足才加载；`area` 是 `custom` 的扩展工具对所有角色加载，但仍受 `tool_categories` 限制。基础规则、角色 prompt 或工作流里点名的工具必须在对应角色里加载，`tests/unit/personas/test_tool_areas.py` 守住
 - 本地扩展：`TOOLS_CUSTOM_DIR`（默认 `./tools_custom`）里的 `*.py` 在全部内置工具注册之后加载；`PERSONA_RULES_FILE`（默认 `./personas_custom/rules.md`）追加在基础规则之后。两处都在 `.gitignore` 里，部署脚本遇到已跟踪文件被改动会拒绝继续
 - 配置在启动时由 `config.validate()` 校验；`OWNER_OPEN_ID` 必填，jobs 的路径和线程数由 `jobs.settings.load_settings` 解析
 - 预期内的失败返回 `Result`，错误码格式 `模块.原因`；违反不变量抛 `InvariantError`。两者在 `shared/` 里，随第一个用到它们的 PR 落地

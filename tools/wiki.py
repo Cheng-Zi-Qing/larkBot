@@ -6,6 +6,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="wiki_list_spaces",
+        area="wiki",
         description="列出知识库空间",
         identity="user",
         label="列出知识库",
@@ -34,6 +35,7 @@ register(
 register(
     ToolDef(
         name="wiki_create_node",
+        area="wiki",
         description="在知识库中创建节点",
         identity="user",
         category="write",
@@ -77,6 +79,7 @@ register(
 register(
     ToolDef(
         name="wiki_get_node",
+        area="wiki",
         description="获取知识库节点详情",
         identity="user",
         label="查看知识库节点",
@@ -107,6 +110,7 @@ register(
 register(
     ToolDef(
         name="wiki_list_nodes",
+        area="wiki",
         description="列出知识库节点列表",
         identity="user",
         label="列出知识库节点",
@@ -145,6 +149,7 @@ register(
 register(
     ToolDef(
         name="wiki_move",
+        area="wiki",
         description="移动知识库节点",
         identity="user",
         category="organize",
@@ -187,6 +192,7 @@ register(
 register(
     ToolDef(
         name="wiki_copy_node",
+        area="wiki",
         description="复制一个知识库节点（只复制这一页，不含子页面）到某个知识库或某个节点下面",
         identity="user",
         category="organize",

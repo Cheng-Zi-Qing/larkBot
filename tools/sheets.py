@@ -6,6 +6,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="read_sheet",
+        area="sheets",
         description="读取电子表格数据",
         identity="user",
         label="读取电子表格",
@@ -26,6 +27,7 @@ register(
 register(
     ToolDef(
         name="create_sheet",
+        area="sheets",
         description="创建电子表格",
         identity="user",
         category="write",
@@ -54,6 +56,7 @@ register(
 register(
     ToolDef(
         name="append_sheet",
+        area="sheets",
         description="向电子表格追加行",
         identity="user",
         category="write",
@@ -76,6 +79,7 @@ register(
 register(
     ToolDef(
         name="find_sheet",
+        area="sheets",
         description="在电子表格中查找单元格",
         identity="user",
         label="查找表格数据",
@@ -120,6 +124,7 @@ _TABLE = {
 register(
     ToolDef(
         name="sheet_read",
+        area="sheets",
         description="按范围读飞书电子表格，返回带列名和类型的表；不给子表就读全部子表",
         identity="user",
         label="读取表格",
@@ -142,6 +147,7 @@ register(
 register(
     ToolDef(
         name="sheet_write",
+        area="sheets",
         description=(
             "把一张带类型的表写进飞书电子表格的子表：数字、日期保持原类型，可指定数字格式。"
             "mode=append 追加到已有子表的数据下面（不写表头，子表必须已存在）；"
@@ -172,6 +178,7 @@ register(
 register(
     ToolDef(
         name="sheet_create",
+        area="sheets",
         description="新建飞书电子表格，可以同时写入一张带类型的表（分析结果直接交付成表格）",
         identity="user",
         category="write",
@@ -194,6 +201,7 @@ register(
 register(
     ToolDef(
         name="sheet_chart",
+        area="sheets",
         description="按数据范围在飞书电子表格里生成基础图表（柱状、折线、饼图等），数据范围含表头",
         identity="user",
         category="write",

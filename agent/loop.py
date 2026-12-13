@@ -13,7 +13,12 @@ from agent import history as hist
 from agent import progress as prog
 from agent.approvals import call_signature
 from agent.executor import execute_round
-from agent.gate import RoundType, build_plan_first_block_results, classify_round
+from agent.gate import (
+    RoundType,
+    build_plan_first_block_results,
+    build_unloaded_tool_results,
+    classify_round,
+)
 from agent.planner import PlanDecision, PlanState
 from hooks import HookContext
 from shared import cancellation
@@ -142,11 +147,14 @@ def _agent_rounds(
     approved_calls: set[str] = set(plan_state.approved_calls)
 
     # Workflow matching
+    persona = personas.current_persona()
     workflow_context = ""
-    wf = workflows.match(user_message, personas.current())
+    wf = workflows.match(user_message, persona.key)
     if wf:
         workflow_context = workflows.build_workflow_context(wf, user_message)
-    system_prompt = personas.system_prompt(workflow_context)
+    system_prompt = personas.build_system_prompt(persona.key, workflow_context)
+    tool_schemas = get_tool_definitions(persona)
+    loaded_tools = {schema["name"] for schema in tool_schemas}
 
     for round_idx in range(config.MAX_AGENT_ROUNDS):
         if cancel_event and cancel_event.is_set():
@@ -155,7 +163,7 @@ def _agent_rounds(
         response = client.chat(
             messages=messages,
             system=system_prompt,
-            tools=get_tool_definitions(),
+            tools=tool_schemas,
             model=config.LLM_MODEL,
         )
 
@@ -182,6 +190,10 @@ def _agent_rounds(
 
         # --- tool_use: classify and dispatch ---
         elif response.stop_reason == "tool_use":
+            refused = build_unloaded_tool_results(response.tool_calls, loaded_tools)
+            if refused:
+                _append_tool_results(client, messages, refused, session_id)
+                continue
             disposition = classify_round(response.tool_calls, plan_state, approved_calls, messages)
 
             # === PLAN_FIRST_BLOCK ===

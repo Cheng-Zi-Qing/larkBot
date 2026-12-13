@@ -59,6 +59,7 @@ def _chat_id(context: dict[str, Any] | None) -> str:
 register(
     ToolDef(
         name="list_jobs",
+        area="jobs",
         description=LIST_JOBS_GUIDE,
         identity="",
         category="read",
@@ -71,6 +72,7 @@ register(
 register(
     ToolDef(
         name="get_job_runs",
+        area="jobs",
         description=JOB_RUNS_GUIDE,
         identity="",
         category="read",
@@ -92,6 +94,7 @@ register(
 register(
     ToolDef(
         name="propose_job_change",
+        area="jobs",
         description=PROPOSE_GUIDE,
         identity="",
         category="read",

@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="get_my_tasks",
+        area="task",
         description="获取用户的任务列表",
         identity="user",
         label="查看任务",
@@ -24,6 +25,7 @@ register(
 register(
     ToolDef(
         name="create_task",
+        area="task",
         description="创建任务",
         identity="user",
         category="organize",
@@ -55,6 +57,7 @@ register(
 register(
     ToolDef(
         name="search_tasks",
+        area="task",
         description="搜索任务",
         identity="user",
         label="搜索任务",
@@ -83,6 +86,7 @@ register(
 register(
     ToolDef(
         name="update_task",
+        area="task",
         description="更新任务属性（标题/描述/截止时间）",
         identity="user",
         category="organize",
@@ -118,6 +122,7 @@ register(
 register(
     ToolDef(
         name="complete_task",
+        area="task",
         description="标记任务完成",
         identity="user",
         category="organize",
@@ -147,6 +152,7 @@ register(
 register(
     ToolDef(
         name="comment_task",
+        area="task",
         description="给任务添加评论",
         identity="user",
         category="organize",

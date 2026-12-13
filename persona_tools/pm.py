@@ -101,6 +101,7 @@ def competitive_landscape(inputs: dict, context: dict) -> str:
 register(
     ToolDef(
         name="competitive_landscape",
+        area="pm",
         description="结构化竞品分析",
         identity="",
         category="research",
@@ -204,6 +205,7 @@ def generate_prd(inputs: dict, context: dict) -> str:
 register(
     ToolDef(
         name="generate_prd",
+        area="pm",
         description="生成产品需求文档（PRD）",
         identity="",
         category="research",

@@ -17,6 +17,31 @@ class PersonaDef:
     workflows: list[str] = field(default_factory=list)
     aliases: list[str] = field(default_factory=list)
     tool_categories: frozenset[str] | None = None
+    tool_areas: frozenset[str] | None = None
+
+
+COMMON_TOOL_AREAS = frozenset({"core", "jobs", "web", "docs", "sheets", "base", "contact"})
+ASSISTANT_AREA_LABELS = {
+    "calendar": "日历",
+    "meetings": "会议记录",
+    "im": "消息",
+    "mail": "邮件",
+    "task": "任务",
+    "slides": "幻灯片",
+    "markdown": "Markdown 云文档",
+}
+
+
+def missing_area_hint(areas: frozenset[str] | None) -> str:
+    missing = [
+        label for area, label in ASSISTANT_AREA_LABELS.items() if areas and area not in areas
+    ]
+    if not missing:
+        return ""
+    return (
+        f"\n[工具范围] 当前角色没有{'、'.join(missing)}类工具。"
+        "用户要用这些时，不要假装做了，建议他说「切换到助理」再提一次。"
+    )
 
 
 BASE_RULES = (

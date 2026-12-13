@@ -189,3 +189,33 @@ def test_a_module_that_calls_sys_exit_is_skipped(tmp_path: Path) -> None:
 
     assert report.failed == ("quits.py",)
     assert report.loaded == ("z_fine.py",)
+
+
+def test_a_tool_with_an_unknown_area_is_removed_and_the_module_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    write_module(
+        tmp_path,
+        "misspelled.py",
+        GOOD_TOOL.format(name="cal_tool").replace('identity="",', 'identity="", area="calender",'),
+    )
+
+    with caplog.at_level(logging.ERROR):
+        report = load_custom_tools(tmp_path)
+
+    assert report.failed == ("misspelled.py",)
+    assert "cal_tool" not in tools.TOOL_REGISTRY
+    assert "bot.custom_tool_invalid" in registered_names(caplog)
+
+
+def test_a_tool_with_a_known_area_loads(tmp_path: Path) -> None:
+    write_module(
+        tmp_path,
+        "calendar_extra.py",
+        GOOD_TOOL.format(name="cal_tool").replace('identity="",', 'identity="", area="calendar",'),
+    )
+
+    report = load_custom_tools(tmp_path)
+
+    assert report.loaded == ("calendar_extra.py",)
+    assert tools.TOOL_REGISTRY["cal_tool"].area == "calendar"

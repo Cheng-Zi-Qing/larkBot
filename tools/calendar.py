@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="get_agenda",
+        area="calendar",
         description="查看用户日历日程",
         identity="user",
         label="查看日程",
@@ -36,6 +37,7 @@ register(
 register(
     ToolDef(
         name="create_event",
+        area="calendar",
         description="创建日历事件",
         identity="user",
         category="organize",
@@ -73,6 +75,7 @@ register(
 register(
     ToolDef(
         name="check_freebusy",
+        area="calendar",
         description="查询用户忙闲状态",
         identity="user",
         label="查询空闲时间",
@@ -107,6 +110,7 @@ register(
 register(
     ToolDef(
         name="update_event",
+        area="calendar",
         description="更新日历事件（修改标题/时间/描述/参与者）",
         identity="user",
         category="organize",
@@ -164,6 +168,7 @@ register(
 register(
     ToolDef(
         name="find_room",
+        area="calendar",
         description="查找可用会议室",
         identity="user",
         label="查找会议室",

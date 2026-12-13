@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from personas.base import PersonaDef
+from personas.base import ASSISTANT_AREA_LABELS, COMMON_TOOL_AREAS, PersonaDef
 
 PERSONA = PersonaDef(
     key="assistant",
@@ -34,5 +34,8 @@ PERSONA = PersonaDef(
     upstream=[],
     downstream=["analyst", "pm"],
     workflows=["meeting_digest", "weekly_report", "daily_briefing", "todo_sync"],
+    tool_areas=COMMON_TOOL_AREAS
+    | set(ASSISTANT_AREA_LABELS)
+    | {"drive", "wiki", "markdown", "slides", "assistant"},
     aliases=["管家", "全能管家", "助理", "默认角色"],
 )

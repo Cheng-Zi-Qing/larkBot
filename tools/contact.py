@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="search_user",
+        area="contact",
         description="搜索通讯录用户",
         identity="user",
         label="搜索用户",

@@ -7,7 +7,7 @@ import re
 import subprocess
 import time
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 import config
 import hooks
@@ -15,6 +15,9 @@ import logger
 from docs_access import tools as docs_access_tools
 from hooks import HookContext
 from shared import cancellation, group_process
+
+if TYPE_CHECKING:
+    from personas.base import PersonaDef
 
 
 @dataclass
@@ -24,6 +27,33 @@ class ToolResult:
     cached: bool = False
 
 
+CUSTOM_AREA = "custom"
+TOOL_AREAS = frozenset(
+    {
+        "core",
+        "jobs",
+        "web",
+        "docs",
+        "sheets",
+        "base",
+        "drive",
+        "wiki",
+        "markdown",
+        "slides",
+        "contact",
+        "calendar",
+        "meetings",
+        "im",
+        "mail",
+        "task",
+        "analyst",
+        "assistant",
+        "pm",
+        CUSTOM_AREA,
+    }
+)
+
+
 @dataclass
 class ToolDef:
     name: str
@@ -31,6 +61,7 @@ class ToolDef:
     identity: str  # "user", "bot", or "" for non-lark tools
     claude_schema: dict[str, Any]
     category: str = "read"  # read | write | communicate | organize | research
+    area: str = CUSTOM_AREA
     label: str = ""  # Chinese display label for progress notifications
     build_command: Callable[[dict], list[str]] | None = None
     python_func: Callable[[dict], str] | None = None
@@ -94,13 +125,22 @@ def register(tool: ToolDef):
     return tool
 
 
-def get_tool_definitions() -> list[dict]:
+def get_tool_definitions(persona: PersonaDef | None = None) -> list[dict]:
     import personas
 
-    categories = personas.current_persona().tool_categories
-    if categories is None:
-        return [t.claude_schema for t in TOOL_REGISTRY.values()]
-    return [t.claude_schema for t in TOOL_REGISTRY.values() if t.category in categories]
+    persona = persona or personas.current_persona()
+    return [
+        tool.claude_schema
+        for tool in TOOL_REGISTRY.values()
+        if _loads(tool, areas=persona.tool_areas, categories=persona.tool_categories)
+    ]
+
+
+def _loads(
+    tool: ToolDef, *, areas: frozenset[str] | None, categories: frozenset[str] | None
+) -> bool:
+    in_area = areas is None or tool.area == CUSTOM_AREA or tool.area in areas
+    return in_area and (categories is None or tool.category in categories)
 
 
 def _current_persona_key() -> str:

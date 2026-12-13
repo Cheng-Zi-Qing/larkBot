@@ -267,6 +267,7 @@ def web_search(inputs: dict) -> str:
 register(
     ToolDef(
         name="web_search",
+        area="web",
         description="搜索互联网信息",
         identity="",
         category="research",
@@ -339,6 +340,7 @@ def web_read(inputs: dict) -> str:
 register(
     ToolDef(
         name="web_read",
+        area="web",
         description="读取网页正文内容",
         identity="",
         category="research",
@@ -370,6 +372,7 @@ def web_research(inputs: dict) -> str:
 register(
     ToolDef(
         name="web_research",
+        area="web",
         description="深度研究一个主题（搜索+总结）",
         identity="",
         category="research",

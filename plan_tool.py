@@ -7,6 +7,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="submit_plan",
+        area="core",
         description=(
             "当你判断当前任务需要多步骤执行（如：搜索+读取+创建、调研+分析+输出等复杂链路）时，"
             "先调用此工具提交执行计划，等待用户确认后再开始执行。"
