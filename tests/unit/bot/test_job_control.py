@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import logging
+import tempfile
 from dataclasses import dataclass, field
 from itertools import count
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,6 +14,7 @@ from bot.command_runs import CommandLog
 from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges
 from bot.job_control import JobControl
 from jobs.change import ChangeKind, JobChange
+from jobs.scripts import ScriptStore
 from local_files import commands
 from tests.builders import build_job
 from tests.unit.jobs.test_interactive_cards import buttons_of, header_of, markdown_of
@@ -58,11 +61,11 @@ class Rig:
 
 
 @pytest.fixture
-def rig() -> Rig:
-    return build_rig()
+def rig(tmp_path: Path) -> Rig:
+    return build_rig(scripts_root=tmp_path / "scripts")
 
 
-def build_rig() -> Rig:
+def build_rig(*, scripts_root: Path | None = None) -> Rig:
     harness = build_harness(build_job(id="a", name="Alpha"), build_job(id="b", name="Beta"))
     ids = count(1)
     pending = PendingJobChanges(clock=harness.clock.now, new_id=lambda: f"p-{next(ids)}")
@@ -84,6 +87,7 @@ def build_rig() -> Rig:
         command_log=CommandLog(clock=harness.clock.now),
         run_command=commands.run,
         spawn=lambda task: task(),
+        scripts=ScriptStore(scripts_root or Path(tempfile.mkdtemp(prefix="scripts-"))),
     )
     return Rig(control, channel, harness, pending)
 

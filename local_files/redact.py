@@ -17,7 +17,7 @@ SECRET_SHAPES = (
 )
 SECRET_ASSIGNMENT = re.compile(
     r"(?i)\b([A-Z0-9_]*(?:api[_-]?key|token|secret|password|passwd)[A-Z0-9_]*)(\s*[=:]\s*)"
-    r"([\"']?)[^\s\"'(){}\[\],;]{6,}\3(?=[\s,;]|$)"
+    r"([\"']?)(?!\$)[^\s\"'(){}\[\],;]{6,}\3(?=[\s,;]|$)"
 )
 
 

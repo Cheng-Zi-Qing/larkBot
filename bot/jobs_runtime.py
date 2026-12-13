@@ -25,6 +25,7 @@ from jobs.model import Alert, AlertKind
 from jobs.notify import LarkCliNotifier
 from jobs.ports import Notifier
 from jobs.process_start import PsStartTime
+from jobs.scripts import ScriptStore
 from jobs.service import JobsService
 from jobs.settings import JobsSettings, load_settings
 from jobs.state import SqliteStateStore
@@ -147,6 +148,7 @@ def build_job_control(service: JobsService, settings: JobsSettings) -> JobContro
         command_log=CommandLog(clock=wiring.SystemClock().now),
         run_command=commands.run,
         spawn=_spawn_command,
+        scripts=ScriptStore(settings.scripts_dir.resolve()),
     )
 
 

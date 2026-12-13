@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.18.0"
+version = "0.19.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -165,10 +165,10 @@ name = "jobs layers point inward"
 type = "layers"
 layers = [
     "jobs.wiring",
-    "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.agent_runner | jobs.process_groups | jobs.healthcheck",
+    "jobs.loop | jobs.store | jobs.history | jobs.state | jobs.notify | jobs.runner | jobs.agent_runner | jobs.process_groups | jobs.healthcheck | jobs.scripts",
     "jobs.service",
     "jobs.ports",
-    "jobs.policy | jobs.views | jobs.interactive_cards",
+    "jobs.policy | jobs.views | jobs.interactive_cards | jobs.script_spec",
     "jobs.cards",
     "jobs.spec",
     "jobs.schedule",
@@ -193,6 +193,7 @@ source_modules = [
     "jobs.cards",
     "jobs.interactive_cards",
     "jobs.change",
+    "jobs.script_spec",
 ]
 forbidden_modules = [
     "jobs.service",
@@ -207,6 +208,7 @@ forbidden_modules = [
     "jobs.healthcheck",
     "jobs.loop",
     "jobs.wiring",
+    "jobs.scripts",
     "sqlite3",
     "subprocess",
     "asyncio",
@@ -286,6 +288,7 @@ source_paths = [
     "docs_access/sheets.py",
     "local_files/policy.py",
     "local_files/redact.py",
+    "jobs/script_spec.py",
 ]
 pytest_add_cli_args_test_selection = [
     "tests/unit/jobs/",

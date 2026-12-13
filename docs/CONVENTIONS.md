@@ -107,6 +107,9 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.command_proposed` | 产生一条待确认的本机命令（chat_id、proposal_id、cwd），确认卡片已发出或发送失败 |
 | `bot.command_started` | 你确认后命令开始执行（source 是 text 或 button，cwd） |
 | `bot.command_finished` | 命令结束（cwd、exit_code；超时、取消或启动失败时 exit_code 为 None） |
+| `bot.script_proposed` | 产生一条待确认的脚本写入（chat_id、job_id、file、proposal_id） |
+| `bot.script_written` | 你确认后写脚本（source、job_id、file，code 是 ok 或错误码） |
+| `bot.trial_run` | 新增的脚本任务自动试跑一次（job_id，code 是 ok 或错误码） |
 | `bot.command_crashed` | 执行命令的后台线程里出了意外错误（带堆栈）；仍会记一条失败结果并发失败卡片 |
 | `bot.card_action_rejected` | 卡片按钮不是 `OWNER_OPEN_ID` 点的，已丢弃 |
 | `bot.card_action_invalid` | 按钮回调的事件或 value 格式不对，已丢弃 |
@@ -166,9 +169,18 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `local.not_a_file` / `local.not_a_directory` | 读文件给了目录，或列目录、执行命令给了文件 | `local_files.reader`、`local_files.commands` |
 | `local.not_text` / `local.too_large` | 文件是二进制，或超过 2MB | `local_files.reader.read_file` |
 | `local.unreadable` | 文件打不开（比如没有权限） | `local_files.reader` |
-| `local.hidden_characters` | 命令里有看不见的控制字符或格式字符（包括 `\r` 和双向控制符），卡片上看到的会和实际执行的不一样 | `local_files.commands.parse_request` |
+| `local.hidden_characters` | 命令里有看不见的字符（控制字符、格式字符包括 `\r` 和双向控制符、未分配码位、U+2028/U+2029、韩文填充字母），卡片上看到的会和实际执行的不一样 | `local_files.commands.parse_request` |
 | `local.empty_search` | 搜索时 `name_glob` 和 `contains` 都没给 | `local_files.reader.search` |
 | `local.bad_command` | 命令为空、超过 4000 字或 40 行、有成片的空行或空格，执行目录名里有反引号或看不见的字符，或超时不是 1 到 30 的整数 | `local_files.commands.parse_request` |
+| `scripts.bad_job_id` / `scripts.bad_name` | 脚本的 job_id 不是小写字母、数字和 -，或文件名不是「字母数字开头、只有字母数字 _ -、以 .sh .zsh .py .mjs .js .ts .rb 结尾」 | `jobs.script_spec.names_problem` |
+| `scripts.empty` / `scripts.too_long` | 脚本是空的，或超过 300 行、12000 字，或某一行超过 200 字 | `jobs.script_spec.plan_script_write` |
+| `scripts.hidden_characters` | 脚本里有看不见的字符：控制字符、格式字符（包括 `\r`、双向控制符）、未分配码位、U+2028/U+2029 隐形换行、韩文填充字母（`shared.hidden_text.has_invisible_characters`） | `jobs.script_spec.plan_script_write` |
+| `scripts.long_gap` | 脚本里有成片的空行（连续 3 个空行）或空白（40 个空格、10 个 Tab），卡片上会看漏后面的内容 | `jobs.script_spec.plan_script_write` |
+| `scripts.has_secret` | 脚本里有像密钥或密码的内容（`local_files.redact` 能打码的形状）；密钥要放进 env_file | `jobs.script_spec.plan_script_write` |
+| `scripts.not_regular` | 脚本目录或脚本文件是符号链接、不是普通文件，或有多个硬链接；不读也不写 | `jobs.scripts.ScriptStore` |
+| `scripts.unreadable` / `scripts.write_failed` | 脚本不是 UTF-8、太大，或建目录、写文件时出了 IO 错误 | `jobs.scripts.ScriptStore` |
+| `scripts.unchanged` | 提议的脚本和现在的一样 | `jobs.script_spec.plan_script_write` |
+| `scripts.changed_meanwhile` | 提议之后、确认之前脚本文件被改过，不覆盖 | `jobs.scripts.ScriptStore.write` |
 | `plan_doc.create_failed` | 新建「larkBot 执行计划」文档失败，或 lark-cli 输出里没有文档 id 和链接 | `bot.plan_doc.LarkPlanDoc.create` |
 | `plan_doc.share_failed` | 给 `OWNER_OPEN_ID` 加文档的可管理权限失败；文档照常使用 | `bot.plan_doc.LarkPlanDoc.share` |
 | `plan_doc.append_failed` | 往计划文档末尾追加一条记录失败或超时 | `bot.plan_doc.LarkPlanDoc.append` |
@@ -260,6 +272,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 - 对话里新增、修改任务（`propose_job_change` 的 `add`、`modify`）：模型给出一个任务的完整 YAML，先解码成普通的值（别名、合并键、转义都展开，标签、日期、看不见的字符和超长内容直接拒绝），再写成规范的 YAML（`jobs.spec.canonical_job_yaml`）。卡片上展示的、校验的、写入文件的都是这一份规范文本，所以看到的就是会生效的。不合格的直接回给模型改；合格的发确认卡片，卡片上有改了哪些字段和要写入的完整 YAML
 - 只有你点卡片按钮，或回复「确认」加卡片上的 4 位确认码才写入（先做 NFKC 规范化，空白、句末标点和引号不影响，不分大小写）。只回「确认」、码不对或像在输码时提示去看最新那张卡片，提示里不写码，提议保留；以「确认」开头的普通问题照常交给模型。确认码只出现在卡片上，从不告诉模型：卡片发不出去时这次提议直接作废。按钮的值里不能带出新增或修改，只能确认一条已有的提议。写入前按当前文件再校验一次，id 冲突或任务已不在时不写
 - 本机文件和命令：`local_list`、`local_search`、`local_read` 只读 `LOCAL_READ_ROOTS` 下的文件，路径先解析符号链接，再按 `local_files.policy` 排除密钥和凭据；搜索跳过符号链接和依赖目录。`run_command` 只提议，和新增任务一样发卡片（完整命令、目录、超时）并要按钮或确认码，确认后在后台线程执行，只继承 `PATH`、`HOME`、`LANG`；结果卡片发给你，最近 10 条结果在内存里，模型用 `get_command_results` 看；交给模型的命令输出和文件内容会先把常见格式的密钥打码（`local_files.redact`）。输出用 `tail` 只留末尾，不会全部进内存。确认码从不交给模型，卡片发不出去就作废。无人值守的 agent 任务没有这些工具
+- 脚本任务：bot 写的脚本存在 `JOBS_SCRIPTS_DIR/<job_id>/`（默认 `data/scripts`），用 `propose_script` 提议，卡片上新脚本显示全文、修改显示改了哪些行，修改时同时显示改了哪些行和写入后的全文，要按钮或确认码才写入；写入只写文件，不运行，文件和目录权限都是 700，用随机名的临时文件再改名；脚本目录或文件是符号链接、有多个硬链接、确认前被改过，都不读也不写。新增任务时，只有任务启用、`command` 正好是「解释器 + 它自己脚本目录里的一个已有脚本」，确认卡片上才会写「确认新增后会立即试跑一次」，确认后自动试跑一次（就是「立即运行」，结果照常发卡片）。`data/` 对本机读取工具不可见，模型用 `get_script` 看脚本，看之前先打码
 
 ## 例外记录
 

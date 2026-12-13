@@ -96,6 +96,8 @@ submit_plan
 list_jobs
 get_job_runs
 propose_job_change
+propose_script
+get_script
 local_list
 local_search
 local_read
