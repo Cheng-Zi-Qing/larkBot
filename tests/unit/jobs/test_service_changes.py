@@ -4,7 +4,7 @@ from datetime import timedelta
 
 import pytest
 
-from jobs.change import AppliedChange, ChangeKind, JobChange
+from jobs.change import AppliedChange, ChangeKind, EditKind, JobChange, JobEdit
 from jobs.model import RunStatus, RunTrigger
 from shared.result import Err, Ok
 from tests.builders import T0, build_job
@@ -165,3 +165,55 @@ def test_recent_runs_text_without_runs() -> None:
     harness = build_harness(now=T0)
 
     assert harness.service.recent_runs_text() == "最近 1 天没有运行记录"
+
+
+BRIEF = 'id: brief\nname: 早报\ntype: agent\nschedule: "0 8 * * *"\nprompt: x\n'
+
+
+def test_a_preview_pairs_the_new_job_with_the_one_it_replaces() -> None:
+    harness = build_harness(build_job(id="a", name="Alpha"))
+
+    added = harness.service.preview_edit(EditKind.ADD, BRIEF, job_id="")
+    modified = harness.service.preview_edit(
+        EditKind.MODIFY, BRIEF.replace("brief", "a"), job_id="a"
+    )
+
+    assert isinstance(added, Ok)
+    assert (added.value.edit, added.value.job.name, added.value.previous) == (
+        JobEdit(EditKind.ADD, "brief", BRIEF.replace('"0 8 * * *"', "0 8 * * *")),
+        "早报",
+        None,
+    )
+    assert isinstance(modified, Ok)
+    assert modified.value.previous is not None
+    assert modified.value.previous.name == "Alpha"
+    assert harness.source.current().jobs[0].name == "Alpha"
+
+
+def test_applying_an_edit_writes_it_and_reports_the_old_config() -> None:
+    harness = build_harness(build_job(id="a", name="Alpha"))
+
+    added = applied(harness.service.apply_edit(JobEdit(EditKind.ADD, "brief", BRIEF)))
+    modified = applied(
+        harness.service.apply_edit(JobEdit(EditKind.MODIFY, "a", BRIEF.replace("brief", "a")))
+    )
+
+    assert (added.summary, added.previous_yaml) == ("已新增 早报", None)
+    assert (modified.summary, modified.previous_yaml) == ("已修改 早报", "  - id: a\n")
+    assert [job.id for job in harness.source.current().jobs] == ["a", "brief"]
+
+
+def test_an_edit_is_checked_again_when_it_is_applied() -> None:
+    harness = build_harness(build_job(id="a"))
+    pending_add = JobEdit(EditKind.ADD, "brief", BRIEF)
+    pending_modify = JobEdit(EditKind.MODIFY, "a", BRIEF.replace("brief", "a"))
+    harness.source.replace_jobs(build_job(id="brief"))
+
+    late_add = harness.service.apply_edit(pending_add)
+    late_modify = harness.service.apply_edit(pending_modify)
+
+    assert isinstance(late_add, Err)
+    assert late_add.code == "jobs.job_exists"
+    assert isinstance(late_modify, Err)
+    assert late_modify.code == "jobs.unknown_job"
+    assert [job.id for job in harness.source.current().jobs] == ["brief"]

@@ -1,20 +1,26 @@
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from collections.abc import Callable
+from enum import StrEnum
 from typing import Any, Protocol
 
 from bot.card_actions import CardAction
-from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges
+from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges, Proposal
 from jobs.cards import escape_markdown
 from jobs.change import (
+    EDIT_VERBS,
     JOB_ID_KEY,
     OPERATION_KEY,
     PROPOSAL_ID_KEY,
     VIEW_KEY,
     ChangeKind,
     Decision,
+    EditKind,
     JobChange,
+    JobEdit,
     View,
 )
 from jobs.interactive_cards import (
@@ -22,9 +28,10 @@ from jobs.interactive_cards import (
     change_failed_card,
     change_result_card,
     closed_card,
+    edit_confirm_card,
 )
 from jobs.service import JobsService
-from shared.confirmation import Answer, parse_confirmation
+from shared.confirmation import TRIMMED, Answer, parse_confirmation
 from shared.result import Err, Ok
 
 type Card = dict[str, Any]
@@ -34,10 +41,25 @@ EXPIRED_TITLE = "这个确认已失效"
 EXPIRED_REASON = f"已经处理过、被新的请求替换，或超过 {PROPOSAL_MINUTES} 分钟。需要的话重新说一遍。"
 CANCELLED_REASON = "没有做任何改动。"
 LIST_HINT = "先调用 list_jobs 查看有哪些任务。"
+CONFIRM_PREFIX = "确认"
+NEEDS_CODE_TITLE = "还没有执行"
+NEEDS_CODE_REASON = (
+    "确认码不对或没带。请看最新那张「确认{verb}」卡片（`{job_id}`）：核对内容后点卡片上的按钮，"
+    "或回复卡片上写的「确认」加确认码。"
+)
+QUOTES = "「」『』“”\u2018\u2019\"'"
+TYPED_CODE = re.compile(r"[A-Z0-9]{0,6}")
 DECISIONS = frozenset(decision.value for decision in Decision)
 CHANGES = frozenset(kind.value for kind in ChangeKind)
 
 logger = logging.getLogger(__name__)
+
+
+class Reply(StrEnum):
+    CONFIRM = "confirm"
+    CANCEL = "cancel"
+    NEEDS_CODE = "needs_code"
+    OTHER = "other"
 
 
 class CardChannel(Protocol):
@@ -55,12 +77,14 @@ class JobControl:
         channel: CardChannel,
         owner_open_id: str,
         is_duplicate: Callable[[str], bool],
+        new_confirm_code: Callable[[], str],
     ) -> None:
         self._service = service
         self._pending = pending
         self._channel = channel
         self._owner_open_id = owner_open_id
         self._is_duplicate = is_duplicate
+        self._new_confirm_code = new_confirm_code
 
     def show_jobs(self, chat_id: str) -> str:
         text = self._service.list_text()
@@ -105,22 +129,58 @@ class JobControl:
             f"回复“确认”即可执行，{PROPOSAL_MINUTES} 分钟内有效。现在还没有执行。"
         )
 
+    def propose_edit(self, chat_id: str, kind: EditKind, job_yaml: str, *, job_id: str) -> str:
+        preview = self._service.preview_edit(kind, job_yaml, job_id=job_id)
+        if isinstance(preview, Err):
+            return f"没法{EDIT_VERBS[kind]}：{preview.message}。改好 job_yaml 再提议一次。"
+        edit = preview.value.edit
+        code = self._new_confirm_code()
+        proposal = self._pending.propose(chat_id, edit, confirm_code=code)
+        logger.info(
+            "bot.job_change_proposed chat_id=%s kind=%s job_id=%s proposal_id=%s",
+            chat_id,
+            edit.kind.value,
+            edit.job_id,
+            proposal.proposal_id,
+        )
+        name = preview.value.job.name
+        card = edit_confirm_card(preview.value, proposal_id=proposal.proposal_id, confirm_code=code)
+        if self._channel.send(chat_id, card):
+            return (
+                f"已给用户发了{edit.verb}「{name}」的确认卡片，上面有完整配置。"
+                "用户点按钮或回复卡片上的确认码后才会写入，现在还没有生效，不要说已经完成。"
+            )
+        self._pending.discard(chat_id)
+        return (
+            f"确认卡片没发出去，{edit.verb}「{name}」没有提议，也没有写入。"
+            "请告诉用户卡片发送失败，稍后再说一遍；不要让用户回复确认。"
+        )
+
     def awaits_answer(self, sender_id: str, chat_id: str) -> bool:
         return sender_id == self._owner_open_id and self._pending.current(chat_id) is not None
 
     def is_answer(self, chat_id: str, text: str) -> bool:
         proposal = self._pending.current(chat_id)
-        return proposal is not None and _answer_to(proposal.change, text) is not Answer.OTHER
+        return proposal is not None and _reply_to(proposal, text) is not Reply.OTHER
 
     def discard(self, chat_id: str) -> None:
         self._pending.discard(chat_id)
 
     def answer(self, chat_id: str, text: str) -> None:
+        waiting = self._pending.current(chat_id)
+        if (
+            waiting is not None
+            and waiting.confirm_code is not None
+            and _reply_to(waiting, text) is Reply.NEEDS_CODE
+        ):
+            hint = NEEDS_CODE_REASON.format(verb=waiting.change.verb, job_id=waiting.change.job_id)
+            self._channel.send(chat_id, closed_card(title=NEEDS_CODE_TITLE, reason=hint))
+            return
         proposal = self._pending.take(chat_id)
-        reply = _answer_to(proposal.change, text) if proposal is not None else Answer.OTHER
-        if proposal is None or reply is Answer.OTHER:
+        reply = _reply_to(proposal, text) if proposal is not None else Reply.OTHER
+        if proposal is None or reply in (Reply.OTHER, Reply.NEEDS_CODE):
             card = closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON)
-        elif reply is Answer.CONFIRM:
+        elif reply is Reply.CONFIRM:
             card = self._apply(proposal.change, source="text")
         else:
             card = self._cancelled(proposal.change)
@@ -176,14 +236,18 @@ class JobControl:
                 return detail.value
         return self._service.list_card(notice=notice)
 
-    def _apply(self, change: JobChange, *, source: str) -> Card:
-        applied = self._service.apply_change(change)
+    def _apply(self, change: JobChange | JobEdit, *, source: str) -> Card:
+        applied = (
+            self._service.apply_edit(change)
+            if isinstance(change, JobEdit)
+            else self._service.apply_change(change)
+        )
         self._log_applied(change, source=source, code=_code_of(applied))
         if isinstance(applied, Err):
             return change_failed_card(change, message=applied.message)
         return change_result_card(applied.value)
 
-    def _cancelled(self, change: JobChange) -> Card:
+    def _cancelled(self, change: JobChange | JobEdit) -> Card:
         found = self._service.job(change.job_id)
         name = found.value.name if isinstance(found, Ok) else change.job_id
         return closed_card(title=f"已取消{change.verb}：{name}", reason=CANCELLED_REASON)
@@ -193,7 +257,7 @@ class JobControl:
             return
         self._channel.send(action.chat_id, card)
 
-    def _log_applied(self, change: JobChange, *, source: str, code: str) -> None:
+    def _log_applied(self, change: JobChange | JobEdit, *, source: str, code: str) -> None:
         logger.info(
             "bot.job_change_applied source=%s kind=%s job_id=%s code=%s",
             source,
@@ -203,8 +267,21 @@ class JobControl:
         )
 
 
-def _answer_to(change: JobChange, text: str) -> Answer:
-    return parse_confirmation(text, strict=change.kind is ChangeKind.DELETE)
+def _reply_to(proposal: Proposal, text: str) -> Reply:
+    if proposal.confirm_code is None:
+        answer = parse_confirmation(text, strict=proposal.change.kind is ChangeKind.DELETE)
+        return {Answer.CONFIRM: Reply.CONFIRM, Answer.CANCEL: Reply.CANCEL}.get(answer, Reply.OTHER)
+    compact = "".join(unicodedata.normalize("NFKC", text).split()).strip(TRIMMED + QUOTES)
+    typed = compact.removeprefix(CONFIRM_PREFIX).upper()
+    if compact.startswith(CONFIRM_PREFIX) and typed == proposal.confirm_code:
+        return Reply.CONFIRM
+    answer = parse_confirmation(text)
+    if answer is Answer.CANCEL:
+        return Reply.CANCEL
+    typing_code = compact.startswith(CONFIRM_PREFIX) and TYPED_CODE.fullmatch(typed) is not None
+    if answer is Answer.CONFIRM or typing_code:
+        return Reply.NEEDS_CODE
+    return Reply.OTHER
 
 
 def _code_of(result: object) -> str:

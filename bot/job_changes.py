@@ -5,7 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from jobs.change import JobChange
+from jobs.change import JobChange, JobEdit
 
 PROPOSAL_LIFETIME = timedelta(minutes=10)
 
@@ -14,8 +14,9 @@ PROPOSAL_LIFETIME = timedelta(minutes=10)
 class Proposal:
     proposal_id: str
     chat_id: str
-    change: JobChange
+    change: JobChange | JobEdit
     expires_at: datetime
+    confirm_code: str | None = None
 
 
 class PendingJobChanges:
@@ -32,12 +33,15 @@ class PendingJobChanges:
         self._lock = threading.Lock()
         self._by_chat: dict[str, Proposal] = {}
 
-    def propose(self, chat_id: str, change: JobChange) -> Proposal:
+    def propose(
+        self, chat_id: str, change: JobChange | JobEdit, *, confirm_code: str | None = None
+    ) -> Proposal:
         proposal = Proposal(
             proposal_id=self._new_id(),
             chat_id=chat_id,
             change=change,
             expires_at=self._clock() + self._lifetime,
+            confirm_code=confirm_code,
         )
         with self._lock:
             self._by_chat[chat_id] = proposal

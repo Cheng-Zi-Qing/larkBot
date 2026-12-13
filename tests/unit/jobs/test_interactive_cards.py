@@ -324,3 +324,15 @@ def test_a_read_only_agent_job_says_so() -> None:
 
     assert "**允许写入** 无（只读） · **联网** 否 · **结果通知** 每次" in text
     assert "**追加到**" not in text
+
+
+def test_a_command_job_shows_where_it_runs_and_which_env_names_it_sets() -> None:
+    job = build_job(cwd="~/notes", env_file="~/notes/.env", env={"GIT_SSH_COMMAND": "secret"})
+
+    text = markdown_of(job_detail_card(job, runs=[], timezone="UTC", running=False))
+
+    assert (
+        "**工作目录** `~/notes`\n**环境文件** `~/notes/.env`\n**环境变量** `GIT_SSH_COMMAND`"
+        in text
+    )
+    assert "secret" not in text

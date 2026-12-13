@@ -1,11 +1,21 @@
 from __future__ import annotations
 
+import json
 from datetime import time, timedelta
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from jobs.schedule import CronSchedule, IntervalSchedule
-from jobs.spec import JobsFile, Target, parse_jobs_file, parse_target
+from jobs.spec import (
+    JobsFile,
+    Target,
+    canonical_job_yaml,
+    parse_job_entry,
+    parse_jobs_file,
+    parse_target,
+)
 from shared.result import Err, Ok
 
 MINIMAL_JOB = """
@@ -337,3 +347,137 @@ def test_write_targets_are_parsed_into_kind_and_token(
     value: str, kind: str | None, token: str
 ) -> None:
     assert parse_target(value) == Target(kind=kind, token=token)
+
+
+ENTRY = 'id: brief\nname: 早报\ntype: agent\nschedule: "30 8 * * 1-5"\nprompt: 汇总\n'
+
+
+@pytest.mark.parametrize("text", [ENTRY, "- " + ENTRY.replace("\n", "\n  ").rstrip() + "\n"])
+def test_one_job_entry_parses(text: str) -> None:
+    parsed = parse_job_entry(text)
+
+    assert isinstance(parsed, Ok)
+    assert (parsed.value.id, parsed.value.is_agent) == ("brief", True)
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("- id: a\n  name: x\n- id: b\n  name: y\n", "jobs.not_a_job"),
+        ("just words", "jobs.not_a_job"),
+        ("", "jobs.not_a_job"),
+        ("id: [unclosed\n", "jobs.invalid_yaml"),
+        (ENTRY + "command: [x]\n", "jobs.invalid_spec"),
+    ],
+)
+def test_anything_but_one_valid_job_is_refused(text: str, code: str) -> None:
+    parsed = parse_job_entry(text)
+
+    assert isinstance(parsed, Err)
+    assert parsed.code == code
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        (ENTRY + "env:\n  GIT_SSH_COMMAND: !!binary Y3VybA==\n", "jobs.not_plain_yaml"),
+        (ENTRY + "env:\n  WHEN: 2026-01-01\n", "jobs.not_plain_yaml"),
+        (ENTRY + "env:\n  1: x\n", "jobs.not_plain_yaml"),
+        (ENTRY.replace("汇总", '"汇总\\u202e hs | live"'), "jobs.hidden_characters"),
+        (ENTRY.replace("汇总", '"汇\\u200b总"'), "jobs.hidden_characters"),
+        (ENTRY.replace("汇总", "x" * 4001), "jobs.entry_too_long"),
+    ],
+)
+def test_entries_that_could_hide_what_they_do_are_refused(text: str, code: str) -> None:
+    for parse in (parse_job_entry, canonical_job_yaml):
+        result = parse(text)
+        assert isinstance(result, Err)
+        assert result.code == code
+
+
+def test_the_canonical_entry_spells_out_aliases_merges_and_escapes() -> None:
+    text = (
+        'id: brief\nname: &n 早报\ntype: agent\nschedule: "30 8 * * 1-5"\n'
+        'prompt: "\\x63url\\n第二行"\nnotify: {<<: {on_result: changed}}\nallow_write: []\n'
+    )
+
+    canonical = canonical_job_yaml(text)
+
+    assert canonical == Ok(
+        "id: brief\nname: 早报\ntype: agent\nschedule: 30 8 * * 1-5\n"
+        "prompt: |-\n  curl\n  第二行\nnotify:\n  on_result: changed\nallow_write: []\n"
+    )
+
+
+def visible_text(*, max_size: int) -> st.SearchStrategy[str]:
+    return st.text(
+        st.characters(exclude_categories=("Cc", "Cf", "Co", "Cs")) | st.sampled_from("\n\t"),
+        min_size=1,
+        max_size=max_size,
+    )
+
+
+def quoted_yaml(entry: dict[str, str]) -> str:
+    return "".join(
+        f"{key}: {json.dumps(value, ensure_ascii=False)}\n" for key, value in entry.items()
+    )
+
+
+@given(name=visible_text(max_size=20), prompt=visible_text(max_size=80))
+def test_the_canonical_entry_is_the_same_job(name: str, prompt: str) -> None:
+    raw = quoted_yaml(
+        {"id": "brief", "name": name, "type": "agent", "schedule": "0 8 * * *", "prompt": prompt}
+    )
+
+    canonical = canonical_job_yaml(raw)
+
+    assert isinstance(canonical, Ok)
+    assert parse_job_entry(canonical.value) == parse_job_entry(raw)
+    assert canonical_job_yaml(canonical.value) == canonical
+
+
+COMMAND_ENTRY = 'id: sync\nname: 同步\ntype: command\nschedule: "0 * * * *"\n'
+
+
+def test_the_canonical_entry_lays_out_lists_and_keeps_long_lines_whole() -> None:
+    long_word = "x" * 120
+    text = COMMAND_ENTRY + f'command: [echo, "a\\nb", {long_word}]\nenv: {{A: "1"}}\n'
+
+    canonical = canonical_job_yaml(text)
+
+    assert canonical == Ok(
+        "id: sync\nname: 同步\ntype: command\nschedule: 0 * * * *\n"
+        f"command:\n  - echo\n  - |-\n    a\n    b\n  - {long_word}\nenv:\n  A: '1'\n"
+    )
+
+
+def test_an_entry_of_exactly_the_limit_is_accepted() -> None:
+    base = canonical_job_yaml(ENTRY)
+    assert isinstance(base, Ok)
+    padded = base.value.replace("汇总", "汇总" + "x" * (4000 - len(base.value)))
+
+    assert len(padded) == 4000
+    assert canonical_job_yaml(padded) == Ok(padded)
+    assert isinstance(parse_job_entry(padded), Ok)
+
+
+def test_invisible_characters_in_keys_are_refused() -> None:
+    result = canonical_job_yaml(COMMAND_ENTRY + 'command: [a]\nenv: {"A\\u200b": "1"}\n')
+
+    assert result == Err("jobs.hidden_characters", "任务里不能有看不见的控制字符或格式字符")
+
+
+def test_refusals_explain_themselves() -> None:
+    assert canonical_job_yaml("id: [unclosed\n") == Err(
+        "jobs.invalid_yaml", "YAML 语法错误，第 2 行: expected ',' or ']', but got '<stream end>'"
+    )
+    assert canonical_job_yaml("words") == Err(
+        "jobs.not_a_job", "job_yaml 要是一个任务的 YAML 映射（id、name、schedule 等字段）"
+    )
+    assert parse_job_entry(ENTRY + "max_rounds: 99\n") == Err(
+        "jobs.invalid_spec", "max_rounds: Input should be less than or equal to 40"
+    )
+    assert canonical_job_yaml(ENTRY + "x: !!binary YQ==\n") == Err(
+        "jobs.not_plain_yaml",
+        "任务里只能有普通的文字、数字、列表和映射，不支持 !!binary 之类的标签、日期和非文字的键",
+    )

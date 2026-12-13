@@ -17,6 +17,7 @@ from tests.unit.jobs.test_service import Harness, build_harness, run_ok
 
 OWNER = "ou_owner"
 CHAT = "oc_chat"
+CODE = "K7Q2"
 CALLBACK = "tok-1"
 type Card = dict[str, Any]
 
@@ -56,6 +57,10 @@ class Rig:
 
 @pytest.fixture
 def rig() -> Rig:
+    return build_rig()
+
+
+def build_rig() -> Rig:
     harness = build_harness(build_job(id="a", name="Alpha"), build_job(id="b", name="Beta"))
     ids = count(1)
     pending = PendingJobChanges(clock=harness.clock.now, new_id=lambda: f"p-{next(ids)}")
@@ -73,6 +78,7 @@ def rig() -> Rig:
         channel=channel,
         owner_open_id=OWNER,
         is_duplicate=is_duplicate,
+        new_confirm_code=lambda: CODE,
     )
     return Rig(control, channel, harness, pending)
 

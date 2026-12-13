@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import secrets
 import signal
 import uuid
 from collections.abc import Mapping
@@ -31,6 +32,8 @@ from shared.errors import InvariantError
 from shared.result import Err
 
 PROPOSAL_ID_CHARS = 12
+CONFIRM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+CONFIRM_CODE_LENGTH = 4
 PLAN_DOC_SETTING = "PLAN_DOC"
 PLAN_WRITER_THREAD = "plan-doc"
 
@@ -136,7 +139,12 @@ def build_job_control(service: JobsService, settings: JobsSettings) -> JobContro
         channel=LarkCardChannel(),
         owner_open_id=settings.owner_open_id,
         is_duplicate=dedup_check,
+        new_confirm_code=new_confirm_code,
     )
+
+
+def new_confirm_code() -> str:
+    return "".join(secrets.choice(CONFIRM_CODE_ALPHABET) for _ in range(CONFIRM_CODE_LENGTH))
 
 
 def _new_proposal_id() -> str:

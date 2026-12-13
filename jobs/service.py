@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from jobs.cards import Card, config_invalid_card, format_local, status_label
-from jobs.change import AppliedChange, ChangeKind, JobChange
+from jobs.change import AppliedChange, ChangeKind, EditKind, JobChange, JobEdit
 from jobs.interactive_cards import job_detail_card, job_list_card, recent_runs_card
 from jobs.model import (
     OUTPUT_TAIL_BYTES,
@@ -35,7 +35,14 @@ from jobs.ports import (
     RunHistory,
     StateStore,
 )
-from jobs.spec import InvalidJobsFile, JobsFile, JobSpec
+from jobs.spec import (
+    EditPreview,
+    InvalidJobsFile,
+    JobsFile,
+    JobSpec,
+    canonical_job_yaml,
+    parse_job_entry,
+)
 from jobs.views import render_job_detail, render_job_list, render_run_output
 from shared import log_context
 from shared.errors import InvariantError
@@ -361,6 +368,38 @@ class JobsService:
                 done = self.run_now(change.job_id)
         return done if isinstance(done, Err) else Ok(AppliedChange(change, name, done.value))
 
+    def preview_edit(self, kind: EditKind, job_yaml: str, *, job_id: str) -> Result[EditPreview]:
+        canonical = canonical_job_yaml(job_yaml)
+        if isinstance(canonical, Err):
+            return canonical
+        parsed = parse_job_entry(canonical.value)
+        if isinstance(parsed, Err):
+            return parsed
+        job = parsed.value
+        current = next((known for known in self._source.current().jobs if known.id == job.id), None)
+        if kind is EditKind.ADD and current is not None:
+            return Err("jobs.job_exists", f"已经有任务 {job.id}，要改它用 modify，或换一个 id")
+        if kind is EditKind.MODIFY and job.id != job_id:
+            return Err("jobs.id_changed", f"修改时不能改任务 id（原来是 {job_id}）")
+        if kind is EditKind.MODIFY and current is None:
+            return _unknown_job(job_id)
+        return Ok(EditPreview(JobEdit(kind, job.id, canonical.value), job, current))
+
+    def apply_edit(self, edit: JobEdit) -> Result[AppliedChange]:
+        preview = self.preview_edit(edit.kind, edit.job_yaml, job_id=edit.job_id)
+        if isinstance(preview, Err):
+            return preview
+        name = preview.value.job.name
+        if edit.kind is EditKind.ADD:
+            added = self._source.add(edit.job_yaml)
+            return (
+                added if isinstance(added, Err) else Ok(AppliedChange(edit, name, f"已新增 {name}"))
+            )
+        replaced = self._source.replace(edit.job_id, edit.job_yaml)
+        if isinstance(replaced, Err):
+            return replaced
+        return Ok(AppliedChange(edit, name, f"已修改 {name}", previous_yaml=replaced.value))
+
     def job_text(self, job_id: str) -> Result[str]:
         found = self._find_job(job_id)
         if isinstance(found, Err):
@@ -598,7 +637,7 @@ class JobsService:
         for job in self._source.current().jobs:
             if job.id == job_id:
                 return Ok(job)
-        return Err("jobs.unknown_job", f"没有这个任务: {job_id}")
+        return _unknown_job(job_id)
 
     def _delete(self, job_id: str) -> Result[str]:
         removed = self._source.remove(job_id)
@@ -655,6 +694,10 @@ def _effective_job(job: JobSpec, trigger: RunTrigger) -> JobSpec:
     loud.update({"on_result": "always"} if job.is_agent else {"on_success": True})
     notify = job.notify.model_copy(update=loud)
     return job.model_copy(update={"notify": notify})
+
+
+def _unknown_job(job_id: str) -> Err:
+    return Err("jobs.unknown_job", f"没有这个任务: {job_id}")
 
 
 def _kept_previous(error: Err) -> bool:
