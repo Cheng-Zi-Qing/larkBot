@@ -91,6 +91,20 @@ def build_unloaded_tool_results(
     return refused_results(tool_calls, refusal)
 
 
+def build_limited_tool_results(
+    tool_calls: Sequence[ToolCallLike], *, allowed: frozenset[str], purpose: str
+) -> list[ToolResultBlock] | None:
+    blocked = [call.name for call in tool_calls if call.name not in allowed]
+    if not blocked:
+        return None
+    refusal = (
+        f"[系统拦截] {purpose}期间这个对话只能读本机文件、看任务、提议修改，"
+        f"{'、'.join(dict.fromkeys(blocked))} 没有执行，这一轮的工具都没有执行。"
+        "不要换别的工具绕过；告诉用户：要用这些工具，先说「结束讨论」。"
+    )
+    return refused_results(tool_calls, refusal)
+
+
 def build_plan_first_block_results(tool_calls: Sequence[ToolCallLike]) -> list[ToolResultBlock]:
     return refused_results(tool_calls, PLAN_FIRST_REFUSAL)
 

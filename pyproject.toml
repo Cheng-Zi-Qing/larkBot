@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.20.0"
+version = "0.21.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -287,6 +287,7 @@ source_paths = [
     "local_files/redact.py",
     "jobs/script_spec.py",
     "jobs/diagnosis.py",
+    "agent/tool_limits.py",
 ]
 pytest_add_cli_args_test_selection = [
     "tests/unit/jobs/",
@@ -298,5 +299,6 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/docs_access/test_sheets.py",
     "tests/unit/local_files/test_local_policy.py",
     "tests/unit/local_files/test_local_redact.py",
+    "tests/unit/agent/test_tool_limits.py",
 ]
 also_copy = ["jobs/", "shared/", "plans/", "docs_access/", "local_files/", "tests/", "config.py", "bot/", "pyproject.toml"]

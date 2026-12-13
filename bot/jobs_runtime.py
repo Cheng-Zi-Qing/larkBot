@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from types import FrameType
 
+from agent import tool_limits
 from agent.diagnosis import DiagnosisLog, FailureDiagnoser
+from agent.tool_limits import ChatToolLimits
 from agent.unattended import UnattendedAgent
 from bot import job_control, jobs_commands, router
 from bot.card_actions import CardListener, start_card_listener
@@ -101,6 +103,7 @@ class JobsRuntime:
     def shutdown(self) -> None:
         jobs_commands.install(None)
         job_control.install(None)
+        tool_limits.install(None)
         plan_journal.install(None)
         try:
             if self.card_listener is not None:
@@ -140,6 +143,7 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
         running.service, loaded.value, scripts=scripts, diagnoses=diagnosis.log.find
     )
     job_control.install(control)
+    tool_limits.install(ChatToolLimits(clock=wiring.SystemClock().now))
     plan_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix=PLAN_WRITER_THREAD)
     journal = build_plan_journal(
         loaded.value, plan_writer=plan_writer, plan_doc_setting=env.get(PLAN_DOC_SETTING, "")

@@ -75,7 +75,11 @@ TYPED_CODE = re.compile(r"[A-Z0-9]{0,6}")
 COMMAND_RESULTS_SHOWN = 3
 DISCUSS_FAILED = "没法开始讨论"
 DISCUSS_STARTED = "开始讨论修复："
-DISCUSS_REASON = "我先看一下这次失败，稍后在对话里回复你。"
+DISCUSS_REASON = (
+    "我先看一下这次失败，稍后在对话里回复你。"
+    "讨论期间这个对话只能读本机文件、看任务、提议修改，不能联网、改文档、发消息；"
+    "说「结束讨论」或 30 分钟不说话后恢复。"
+)
 DECISIONS = frozenset(decision.value for decision in Decision)
 CHANGES = frozenset(kind.value for kind in ChangeKind)
 

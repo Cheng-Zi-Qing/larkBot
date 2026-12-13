@@ -14,6 +14,8 @@ import config
 import llm
 import logger as error_log
 import personas
+from agent import tool_limits
+from agent.diagnosis import DISCUSSION_PURPOSE, DISCUSSION_TOOLS
 from agent.planner import (
     _CONFIRM_REQUEST_MARKERS,
     approve_pending,
@@ -57,6 +59,9 @@ PLAN_ADJUSTED_REPLY = "📝 收到调整要求，重新执行。"
 PLAN_DOC_FOOTER = "📄 计划和结果已记入[执行记录]({url})"
 ROUTING_HINT = "💡 这类问题交给「{name}」可能更好，说「切换到{name}」就行"
 PERSONA_SWITCHED_REPLY = "已切换为：{name}"
+END_DISCUSSION_WORDS = ("结束讨论", "退出讨论")
+DISCUSSION_ENDED_REPLY = "已结束讨论修复，从下一句话起恢复全部工具。"
+DISCUSSION_UNGUARDED_REPLY = "讨论修复没有开始：工具限制没有就绪，请稍后再点一次。"
 
 _INTENT_PROMPT = (
     "你是一个意图分类器。用户之前发了一条消息启动了任务，现在又发了新消息。\n"
@@ -156,6 +161,12 @@ def handle_message(event: dict[str, Any]) -> None:
 
 
 def start_discussion(chat_id: str, content: str) -> None:
+    limits = tool_limits.installed()
+    if limits is None:
+        logger.error("bot.discussion_unguarded chat_id=%s", chat_id)
+        send_reply(chat_id, DISCUSSION_UNGUARDED_REPLY)
+        return
+    limits.impose(chat_id, DISCUSSION_TOOLS, purpose=DISCUSSION_PURPOSE)
     incoming = _Incoming(
         request_id=f"req_{uuid.uuid4().hex[:12]}",
         chat_id=chat_id,
@@ -167,9 +178,22 @@ def start_discussion(chat_id: str, content: str) -> None:
         _start(incoming, content, clear_history=True)
 
 
+def _ended_discussion(incoming: _Incoming) -> bool:
+    if incoming.content.strip() not in END_DISCUSSION_WORDS:
+        return False
+    limits = tool_limits.installed()
+    if limits is None or not limits.lift(incoming.chat_id):
+        return False
+    logger.info("bot.discussion_ended chat_id=%s", incoming.chat_id)
+    send_reply(incoming.chat_id, DISCUSSION_ENDED_REPLY)
+    return True
+
+
 def _route(incoming: _Incoming) -> None:
     if incoming.content.startswith("/"):
         _handle_command(incoming)
+        return
+    if _ended_discussion(incoming):
         return
     if _switched_persona(incoming):
         return
