@@ -42,4 +42,4 @@ def test_reversible_doc_edits_run_without_a_second_confirmation(
 ) -> None:
     assert callable(bot.main)
 
-    assert classify_round([call(tool_name, arguments)], confirmed_plan(), set(), []) is disposition
+    assert classify_round([call(tool_name, arguments)], confirmed_plan(), set()) is disposition

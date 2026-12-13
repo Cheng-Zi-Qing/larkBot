@@ -1,73 +1,75 @@
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from enum import Enum
+from typing import Any, Protocol
 
 from agent.approvals import call_signature
 from agent.planner import PlanState
 from docs_access.collab import describe_comment, parse_grant
 from docs_access.requests import needs_confirmation
 from shared.result import Ok
-from tools import AUDIT_TOOLS, TOOL_REGISTRY
+from tools import AUDIT_TOOLS, TOOL_REGISTRY, get_tool_labels
+
+type ToolResultBlock = dict[str, Any]
+
+PLAN_FREE_ROUNDS = 2
+TARGET_CHARS = 50
+PREVIEW_CHARS = 30
+TARGET_KEYS = ("title", "name", "subject", "doc", "app_token", "sheet", "url")
+PREVIEW_KEYS = ("content", "text", "body")
+OPERATION_LABELS = {"create": "创建", "update": "修改", "delete": "删除"}
+SUBMIT_PLAN = "submit_plan"
+READ_CATEGORY = "read"
+PLAN_FIRST_REFUSAL = (
+    "[系统拦截] 你必须先调用 submit_plan 提交执行计划，等待用户确认后再执行。请勿直接调用工具。"
+)
 
 
 class RoundType(Enum):
-    PLAN_SUBMIT = "plan_submit"  # submit_plan monopolizes the round
-    TOOL_EXEC = "tool_exec"  # normal tool execution
-    HITL_PAUSE = "hitl_pause"  # high-risk tool pause
-    PLAN_FIRST_BLOCK = "plan_first"  # no plan yet, block non-read-only tools
+    PLAN_SUBMIT = "plan_submit"
+    TOOL_EXEC = "tool_exec"
+    HITL_PAUSE = "hitl_pause"
+    PLAN_FIRST_BLOCK = "plan_first"
 
 
-def _is_read_only(tool_name: str) -> bool:
-    """Check if a tool is safe to execute without a plan (read-only, no external cost)."""
-    td = TOOL_REGISTRY.get(tool_name)
-    if td is None:
-        # Unknown tools (e.g. submit_plan registered late) — safe to proceed
-        return True
-    return td.category == "read"
+class ToolCallLike(Protocol):
+    @property
+    def id(self) -> str: ...
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def input(self) -> Mapping[str, Any]: ...
 
 
 def classify_round(
-    tool_calls: list,
-    plan_state: PlanState,
-    approved_calls: set[str],
-    messages: list[dict],
+    tool_calls: Sequence[ToolCallLike], plan_state: PlanState, approved_calls: set[str]
 ) -> RoundType:
-    """
-    Classify a round of tool_calls into one disposition.
-
-    Priority (high to low):
-    1. PLAN_SUBMIT — submit_plan present and plan not yet confirmed
-    2. PLAN_FIRST_BLOCK — no confirmed plan and non-read-only tools present,
-       OR already executed 2+ tool rounds without a plan (even read-only)
-    3. HITL_PAUSE — an audit tool call the owner has not approved for these exact arguments
-    4. TOOL_EXEC — default
-    """
-    has_plan_call = any(tc.name == "submit_plan" for tc in tool_calls)
     plan_is_new = not plan_state.is_confirmed()
-
-    # Priority 1: submit_plan monopolizes the round when plan is new
-    if has_plan_call and plan_is_new:
+    if plan_is_new and any(call.name == SUBMIT_PLAN for call in tool_calls):
         return RoundType.PLAN_SUBMIT
-
-    # Priority 2: no plan yet and non-read-only tools → block
-    non_plan_calls = [tc for tc in tool_calls if tc.name != "submit_plan"]
-    all_read_only = all(_is_read_only(tc.name) for tc in non_plan_calls)
-    if plan_is_new and not has_plan_call and non_plan_calls and not all_read_only:
+    if plan_is_new and _needs_a_plan_first(tool_calls, plan_state):
         return RoundType.PLAN_FIRST_BLOCK
-
-    # Priority 2b: already executed 2+ rounds without plan → block even read-only
-    # This enforces "3步以上操作必须先提交计划" for all multi-step tasks
-    if plan_is_new and not has_plan_call and non_plan_calls and plan_state.step_counter >= 2:
-        return RoundType.PLAN_FIRST_BLOCK
-
-    if any(needs_approval(tc, approved_calls) for tc in tool_calls):
+    if any(needs_approval(call, approved_calls) for call in tool_calls):
         return RoundType.HITL_PAUSE
-
-    # Priority 4: normal execution
     return RoundType.TOOL_EXEC
 
 
-def needs_approval(tool_call, approved_calls: set[str]) -> bool:
+def _needs_a_plan_first(tool_calls: Sequence[ToolCallLike], plan_state: PlanState) -> bool:
+    if not tool_calls:
+        return False
+    all_reads = all(_is_read_only(call.name) for call in tool_calls)
+    return not all_reads or plan_state.step_counter >= PLAN_FREE_ROUNDS
+
+
+def _is_read_only(tool_name: str) -> bool:
+    tool = TOOL_REGISTRY.get(tool_name)
+    return tool is None or tool.category == READ_CATEGORY
+
+
+def needs_approval(tool_call: ToolCallLike, approved_calls: set[str]) -> bool:
     if tool_call.name not in AUDIT_TOOLS:
         return False
     if not needs_confirmation(tool_call.name, tool_call.input):
@@ -75,8 +77,10 @@ def needs_approval(tool_call, approved_calls: set[str]) -> bool:
     return call_signature(tool_call.name, tool_call.input) not in approved_calls
 
 
-def build_unloaded_tool_results(tool_calls: list, loaded: set[str]) -> list[dict] | None:
-    unloaded = [tc.name for tc in tool_calls if tc.name not in loaded]
+def build_unloaded_tool_results(
+    tool_calls: Sequence[ToolCallLike], loaded: set[str]
+) -> list[ToolResultBlock] | None:
+    unloaded = [call.name for call in tool_calls if call.name not in loaded]
     if not unloaded:
         return None
     refusal = (
@@ -84,31 +88,33 @@ def build_unloaded_tool_results(tool_calls: list, loaded: set[str]) -> list[dict
         "这一轮的工具都没有执行。"
         "只用当前工具列表里的工具；做不到的事告诉用户，建议他说「切换到助理」再提一次。"
     )
+    return refused_results(tool_calls, refusal)
+
+
+def build_plan_first_block_results(tool_calls: Sequence[ToolCallLike]) -> list[ToolResultBlock]:
+    return refused_results(tool_calls, PLAN_FIRST_REFUSAL)
+
+
+def refused_results(tool_calls: Sequence[ToolCallLike], refusal: str) -> list[ToolResultBlock]:
     return [
-        {"type": "tool_result", "tool_use_id": tc.id, "content": refusal, "is_error": True}
-        for tc in tool_calls
+        {"type": "tool_result", "tool_use_id": call.id, "content": refusal, "is_error": True}
+        for call in tool_calls
     ]
 
 
-def build_plan_first_block_results(tool_calls: list) -> list[dict]:
-    """Build tool_result messages that block all tools when no plan exists."""
-    results = []
-    for tc in tool_calls:
-        results.append(
-            {
-                "type": "tool_result",
-                "tool_use_id": tc.id,
-                "content": (
-                    "[系统拦截] 你必须先调用 submit_plan 提交执行计划，"
-                    "等待用户确认后再执行。请勿直接调用工具。"
-                ),
-                "is_error": True,
-            }
-        )
-    return results
+def describe_tool_action(tool_name: str, tool_input: Mapping[str, Any], operation: str) -> str:
+    operation_label = OPERATION_LABELS.get(operation, operation)
+    special = _collaboration_description(tool_name, tool_input)
+    if special:
+        return f"{operation_label} — {special}"
+    tool_label = get_tool_labels().get(tool_name, tool_name)
+    target = _delivery_description(tool_name, tool_input) or _target_of(tool_input)
+    if target:
+        return f"{operation_label} — {tool_label}（{target}）"
+    return f"{operation_label} — {tool_label}"
 
 
-def _collaboration_description(tool_name: str, tool_input: dict) -> str:
+def _collaboration_description(tool_name: str, tool_input: Mapping[str, Any]) -> str:
     if tool_name in ("add_comment", "reply_comment"):
         return describe_comment(tool_name, tool_input)
     if tool_name != "add_doc_member":
@@ -117,33 +123,48 @@ def _collaboration_description(tool_name: str, tool_input: dict) -> str:
     return f"添加文档协作者（{grant.value.describe()}）" if isinstance(grant, Ok) else ""
 
 
-def describe_tool_action(tool_name: str, tool_input: dict, operation: str) -> str:
-    """Build a human-readable description of a high-risk tool action."""
-    op_labels = {"create": "创建", "update": "修改", "delete": "删除"}
-    op_zh = op_labels.get(operation, operation)
-    special = _collaboration_description(tool_name, tool_input)
-    if special:
-        return f"{op_zh} — {special}"
+def _delivery_description(tool_name: str, tool_input: Mapping[str, Any]) -> str:
+    if tool_name == "send_mail":
+        copied = _text(tool_input, "cc")
+        parts = [
+            f"收件人 {_text(tool_input, 'to') or '（空）'}",
+            *([f"抄送 {copied}"] if copied else []),
+            f"主题「{_text(tool_input, 'subject')}」",
+            _body_summary(_text(tool_input, "body")),
+        ]
+        return "；".join(parts)
+    if tool_name == "reply_mail":
+        body = _body_summary(_text(tool_input, "body"))
+        return f"原邮件 {_text(tool_input, 'message_id')}；{body}"
+    if tool_name == "send_message":
+        text = _body_summary(_text(tool_input, "text"))
+        return f"发到会话 {_text(tool_input, 'chat_id')}；{text}"
+    if tool_name == "reply_message":
+        text = _body_summary(_text(tool_input, "text"))
+        return f"原消息 {_text(tool_input, 'message_id')}；{text}"
+    return ""
 
-    target = ""
-    for key in ("title", "name", "subject", "doc", "app_token", "sheet", "url"):
-        val = tool_input.get(key, "")
-        if val:
-            target = val[:50]
-            break
-    if not target:
-        for key in ("content", "text", "body"):
-            val = tool_input.get(key, "")
-            if val:
-                target = val[:30] + "..." if len(val) > 30 else val
-                break
 
-    try:
-        from bot import TOOL_LABELS
+def _body_summary(body: str) -> str:
+    return f"正文 {len(body)} 字：{_preview(body)}" if body else "正文为空"
 
-        tool_label = TOOL_LABELS.get(tool_name, tool_name)
-    except ImportError:
-        tool_label = tool_name
-    if target:
-        return f"{op_zh} — {tool_label}（{target}）"
-    return f"{op_zh} — {tool_label}"
+
+def _target_of(tool_input: Mapping[str, Any]) -> str:
+    for key in TARGET_KEYS:
+        value = _text(tool_input, key)
+        if value:
+            return value[:TARGET_CHARS]
+    for key in PREVIEW_KEYS:
+        value = _text(tool_input, key)
+        if value:
+            return _preview(value)
+    return ""
+
+
+def _preview(text: str) -> str:
+    return text[:PREVIEW_CHARS] + "..." if len(text) > PREVIEW_CHARS else text
+
+
+def _text(tool_input: Mapping[str, Any], key: str) -> str:
+    value = tool_input.get(key, "")
+    return value if isinstance(value, str) else ""

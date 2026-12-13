@@ -58,8 +58,6 @@ max-statements = 40
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004", "PLR0917"]
 "agent/executor.py" = ["PLR0917", "PLR2004"]
-"agent/gate.py" = ["PLC0415", "PLR0917", "PLR2004"]
-"agent/loop.py" = ["C901", "E501", "F401", "F841", "PLC0415", "PLR0912", "PLR0917", "PLR1702", "SIM108"]
 "agent/progress.py" = ["PLR0917", "SIM103"]
 "bot/callbacks.py" = ["PLR0917"]
 "bot/commands.py" = ["PLR0912"]
@@ -111,9 +109,7 @@ exclude = ["^logs/", "^data/", "^run/", "^mutants/", "^\\.venv/"]
 [[tool.mypy.overrides]]
 module = [
     "agent.executor",
-    "agent.gate",
     "agent.history",
-    "agent.loop",
     "agent.planner",
     "agent.progress",
     "bot.__main__",

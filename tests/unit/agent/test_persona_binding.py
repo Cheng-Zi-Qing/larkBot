@@ -51,7 +51,8 @@ def run_rounds(client: ScriptedClient) -> tuple[str, MagicMock]:
         patch("agent.loop.logger"),
         patch("agent.executor.execute_tool") as execute_tool,
     ):
-        reply = loop._agent_rounds("req", "chat-binding", "ou_x", "s", "看看今天的日程", [])
+        turn = loop.Turn("req", "chat-binding", "ou_x", "s", "看看今天的日程")
+        reply = loop._agent_rounds(turn, [])
     return reply, execute_tool
 
 

@@ -46,14 +46,7 @@ def clean_plans() -> Iterator[None]:
 
 
 def test_an_unapproved_high_risk_call_pauses_even_after_a_confirm_word() -> None:
-    messages = [
-        {"role": "assistant", "content": MARKER},
-        {"role": "user", "content": "确认"},
-    ]
-
-    disposition = classify_round(
-        [call("send_message", SEND_TO_A)], confirmed_plan(), set(), messages
-    )
+    disposition = classify_round([call("send_message", SEND_TO_A)], confirmed_plan(), set())
 
     assert disposition is RoundType.HITL_PAUSE
 
@@ -62,11 +55,11 @@ def test_an_approved_call_runs_but_another_recipient_pauses() -> None:
     approved = {call_signature("send_message", SEND_TO_A)}
 
     assert (
-        classify_round([call("send_message", SEND_TO_A)], confirmed_plan(), approved, [])
+        classify_round([call("send_message", SEND_TO_A)], confirmed_plan(), approved)
         is RoundType.TOOL_EXEC
     )
     assert (
-        classify_round([call("send_message", SEND_TO_B)], confirmed_plan(), approved, [])
+        classify_round([call("send_message", SEND_TO_B)], confirmed_plan(), approved)
         is RoundType.HITL_PAUSE
     )
 
@@ -83,7 +76,7 @@ def test_an_approval_is_used_once() -> None:
 
     assert approved == set()
     assert (
-        classify_round([call("send_message", SEND_TO_A)], confirmed_plan(), approved, [])
+        classify_round([call("send_message", SEND_TO_A)], confirmed_plan(), approved)
         is RoundType.HITL_PAUSE
     )
 
@@ -110,9 +103,14 @@ def test_a_pause_records_exactly_the_calls_waiting_for_the_owner() -> None:
         patch("agent.executor.execute_tool", return_value=ToolResult(output="ok", success=True)),
         patch("agent.executor.memory"),
     ):
-        reply = loop._handle_hitl_pause(
-            MagicMock(), [], calls, plan, set(), {}, "s", CHAT, "ou", "r"
+        state = loop.RunState(
+            turn=loop.Turn("r", CHAT, "ou", "s", ""),
+            client=MagicMock(),
+            messages=[],
+            plan_state=plan,
+            approved_calls=set(),
         )
+        reply = loop._handle_hitl_pause(state, calls)
 
     assert reply is not None
     assert reply.startswith("⚠️ 即将执行")

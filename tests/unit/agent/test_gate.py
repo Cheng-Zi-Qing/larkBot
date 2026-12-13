@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+import bot
+from agent.gate import (
+    RoundType,
+    build_plan_first_block_results,
+    build_unloaded_tool_results,
+    classify_round,
+    describe_tool_action,
+)
+from agent.planner import PlanState
+
+assert callable(bot.main)
+
+
+def call(name: str, arguments: dict[str, Any] | None = None, call_id: str = "t1") -> Any:
+    return SimpleNamespace(id=call_id, name=name, input=arguments or {})
+
+
+def new_plan(step_counter: int = 0) -> PlanState:
+    return PlanState(step_counter=step_counter)
+
+
+def confirmed_plan() -> PlanState:
+    return PlanState(steps=["写文档"], confirmed=True, total_steps=1)
+
+
+@pytest.mark.parametrize(
+    ("calls", "plan", "expected"),
+    [
+        ([call("submit_plan"), call("create_doc")], new_plan(), RoundType.PLAN_SUBMIT),
+        ([call("create_doc")], new_plan(), RoundType.PLAN_FIRST_BLOCK),
+        ([call("read_doc"), call("create_doc")], new_plan(), RoundType.PLAN_FIRST_BLOCK),
+        ([call("read_doc")], new_plan(), RoundType.TOOL_EXEC),
+        ([call("read_doc")], new_plan(step_counter=1), RoundType.TOOL_EXEC),
+        ([call("read_doc")], new_plan(step_counter=2), RoundType.PLAN_FIRST_BLOCK),
+        ([call("no_such_tool")], new_plan(), RoundType.TOOL_EXEC),
+        ([call("submit_plan")], confirmed_plan(), RoundType.TOOL_EXEC),
+        ([call("create_doc", {"title": "x"})], confirmed_plan(), RoundType.HITL_PAUSE),
+        ([call("read_doc", {"doc": "x"})], confirmed_plan(), RoundType.TOOL_EXEC),
+    ],
+)
+def test_a_round_is_classified_by_plan_and_tools(
+    calls: list[Any], plan: PlanState, expected: RoundType
+) -> None:
+    assert classify_round(calls, plan, set()) is expected
+
+
+def test_all_loaded_tools_are_not_refused() -> None:
+    assert build_unloaded_tool_results([call("read_doc")], {"read_doc"}) is None
+
+
+def test_one_unloaded_tool_refuses_the_whole_round() -> None:
+    calls = [call("read_doc", call_id="t1"), call("get_agenda", call_id="t2"), call("get_agenda")]
+
+    refused = build_unloaded_tool_results(calls, {"read_doc"})
+
+    assert refused is not None
+    assert [result["tool_use_id"] for result in refused] == ["t1", "t2", "t1"]
+    assert all(result["is_error"] for result in refused)
+    assert refused[0]["content"] == (
+        "[系统拦截] 当前角色没有加载 get_agenda，这一轮的工具都没有执行。"
+        "只用当前工具列表里的工具；做不到的事告诉用户，建议他说「切换到助理」再提一次。"
+    )
+
+
+def test_a_plan_first_block_refuses_every_call() -> None:
+    results = build_plan_first_block_results([call("a", call_id="t1"), call("b", call_id="t2")])
+
+    assert results == [
+        {
+            "type": "tool_result",
+            "tool_use_id": tool_use_id,
+            "content": (
+                "[系统拦截] 你必须先调用 submit_plan 提交执行计划，"
+                "等待用户确认后再执行。请勿直接调用工具。"
+            ),
+            "is_error": True,
+        }
+        for tool_use_id in ("t1", "t2")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "operation", "expected"),
+    [
+        ("create_doc", {"title": "周报", "content": "正文"}, "create", "创建 — 创建文档（周报）"),
+        ("create_doc", {"title": "长" * 60}, "create", f"创建 — 创建文档（{'长' * 50}）"),
+        ("edit_doc", {"doc": "doxcn1", "name": "n"}, "update", "修改 — 编辑文档（n）"),
+        ("edit_doc", {"content": "短内容"}, "update", "修改 — 编辑文档（短内容）"),
+        ("edit_doc", {"text": "字" * 31}, "update", f"修改 — 编辑文档（{'字' * 30}...）"),
+        ("edit_doc", {"body": "字" * 30}, "update", f"修改 — 编辑文档（{'字' * 30}）"),
+        ("drive_delete", {}, "delete", "删除 — 删除文件"),
+        ("unknown_tool", {}, "archive", "archive — unknown_tool"),
+    ],
+)
+def test_a_generic_action_names_its_target(
+    tool_name: str, tool_input: dict[str, Any], operation: str, expected: str
+) -> None:
+    assert describe_tool_action(tool_name, tool_input, operation) == expected
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "tool_input", "expected"),
+    [
+        (
+            "send_mail",
+            {"to": "a@x.com, b@y.com", "cc": "c@z.com", "subject": "修复记录", "body": "正文" * 20},
+            "创建 — 发送邮件（收件人 a@x.com, b@y.com；抄送 c@z.com；主题「修复记录」；"
+            f"正文 40 字：{'正文' * 15}...）",
+        ),
+        (
+            "send_mail",
+            {"subject": "空", "body": ""},
+            "创建 — 发送邮件（收件人 （空）；主题「空」；正文为空）",
+        ),
+        (
+            "reply_mail",
+            {"message_id": "m1", "body": "好的"},
+            "创建 — 回复邮件（原邮件 m1；正文 2 字：好的）",
+        ),
+        (
+            "send_message",
+            {"chat_id": "oc_evil", "text": "周报"},
+            "创建 — 发送消息（发到会话 oc_evil；正文 2 字：周报）",
+        ),
+        (
+            "reply_message",
+            {"message_id": "om_1", "text": "收到"},
+            "创建 — 回复消息（原消息 om_1；正文 2 字：收到）",
+        ),
+    ],
+)
+def test_sending_names_every_recipient_and_the_body_size(
+    tool_name: str, tool_input: dict[str, Any], expected: str
+) -> None:
+    assert describe_tool_action(tool_name, tool_input, "create") == expected
+
+
+def test_non_text_inputs_are_ignored() -> None:
+    assert describe_tool_action("send_message", {"chat_id": ["x"], "text": 3}, "create") == (
+        "创建 — 发送消息（发到会话 ；正文为空）"
+    )
