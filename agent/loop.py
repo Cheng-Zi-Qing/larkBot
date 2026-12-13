@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -12,7 +13,6 @@ import logger
 import memory
 import personas
 import workflows
-from agent import history as hist
 from agent import progress as prog
 from agent.approvals import call_signature
 from agent.executor import ExecResult, execute_round
@@ -34,6 +34,8 @@ from agent.tool_limits import installed as installed_limits
 from hooks import HookContext
 from shared import cancellation
 from tools import AUDIT_TOOLS, get_tool_definitions
+
+hist = importlib.import_module("agent.history")
 
 type Message = dict[str, Any]
 type ProgressCallback = Callable[..., None]
