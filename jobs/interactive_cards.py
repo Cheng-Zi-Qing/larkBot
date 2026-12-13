@@ -121,7 +121,7 @@ def recent_runs_card(
     lines = [_run_line(run, timezone, name=names.get(run.job_id, run.job_id)) for run in newest]
     failed = sum(1 for run in runs if run.is_failure)
     return build_card(
-        title=f"最近 {_describe_duration(window)}的运行",
+        title=f"最近 {describe_duration(window)}的运行",
         template="red" if failed else "green",
         subtitle=f"共 {len(runs)} 次，失败 {failed} 次",
         elements=[markdown_element("\n".join(lines) or NO_RUNS_TEXT)],
@@ -241,7 +241,7 @@ def closed_card(*, title: str, reason: str) -> Card:
 def describe_schedule(schedule: Schedule) -> str:
     if isinstance(schedule, CronSchedule):
         return f"cron `{schedule.expression}`"
-    return f"每 {_describe_duration(schedule.every)}"
+    return f"每 {describe_duration(schedule.every)}"
 
 
 def describe_command(job: JobSpec) -> str:
@@ -274,7 +274,7 @@ def _job_facts(job: JobSpec) -> str:
 def _job_headline(job: JobSpec) -> str:
     return (
         f"**任务** {escape_markdown(job.name)} `{job.id}`\n"
-        f"**计划** {describe_schedule(job.schedule)} · **超时** {_describe_duration(job.timeout)}"
+        f"**计划** {describe_schedule(job.schedule)} · **超时** {describe_duration(job.timeout)}"
     )
 
 
@@ -304,9 +304,9 @@ def _field_changes(previous: JobSpec, job: JobSpec) -> str:
 def _display_fields(job: JobSpec) -> dict[str, object]:
     fields: dict[str, object] = job.model_dump(mode="json")
     fields["schedule"] = describe_schedule(job.schedule).replace("`", "")
-    fields["timeout"] = _describe_duration(job.timeout)
+    fields["timeout"] = describe_duration(job.timeout)
     if job.expect_success_within is not None:
-        fields["expect_success_within"] = _describe_duration(job.expect_success_within)
+        fields["expect_success_within"] = describe_duration(job.expect_success_within)
     return fields
 
 
@@ -374,7 +374,7 @@ def _state_text(job: JobSpec, *, running: bool) -> str:
     return "运行中" if running else "启用" if job.enabled else "已暂停"
 
 
-def _describe_duration(duration: timedelta) -> str:
+def describe_duration(duration: timedelta) -> str:
     seconds = int(duration.total_seconds())
     for unit_seconds, unit in DURATION_UNITS:
         if seconds and seconds % unit_seconds == 0:

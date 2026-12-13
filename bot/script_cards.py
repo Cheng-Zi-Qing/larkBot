@@ -20,7 +20,7 @@ def script_hint(confirm_code: str) -> str:
 
 
 def script_confirm_card(
-    write: ScriptWrite, *, path: Path, proposal_id: str, confirm_code: str
+    write: ScriptWrite, *, path: Path, proposal_id: str, confirm_code: str, notice: str = ""
 ) -> Card:
     changes = (
         []
@@ -36,6 +36,7 @@ def script_confirm_card(
                 f"**任务** `{write.job_id}` · **文件** `{path}` · **共 {write.line_count} 行**"
             ),
             *body,
+            *([markdown_element(f"**{notice}**")] if notice else []),
             markdown_element(SCRIPT_NOTE),
             markdown_element(script_hint(confirm_code)),
             button_row(

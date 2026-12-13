@@ -155,6 +155,18 @@ def handle_message(event: dict[str, Any]) -> None:
         _route(incoming)
 
 
+def start_discussion(chat_id: str, content: str) -> None:
+    incoming = _Incoming(
+        request_id=f"req_{uuid.uuid4().hex[:12]}",
+        chat_id=chat_id,
+        sender_id=config.OWNER_OPEN_ID,
+        content=content,
+        message_id="",
+    )
+    with _chat_lock(chat_id), log_context.bound(request_id=incoming.request_id):
+        _start(incoming, content, clear_history=True)
+
+
 def _route(incoming: _Incoming) -> None:
     if incoming.content.startswith("/"):
         _handle_command(incoming)

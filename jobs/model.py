@@ -39,6 +39,7 @@ class AlertKind(StrEnum):
     CONFIG_INVALID = "config_invalid"
     CONSUMER_RESTARTS = "consumer_restarts"
     SELF_CHECK_FAILED = "self_check_failed"
+    DIAGNOSIS = "diagnosis"
 
 
 FAILURE_STATUSES = frozenset({RunStatus.FAILED, RunStatus.TIMEOUT, RunStatus.CRASHED})

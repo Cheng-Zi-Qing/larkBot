@@ -29,6 +29,7 @@ from jobs.policy import (
 from jobs.ports import (
     Clock,
     CommandRunner,
+    FailureWatcher,
     JobsSource,
     Notifier,
     ProcessGroups,
@@ -88,8 +89,10 @@ class JobsService:
         clock: Clock,
         new_run_id: Callable[[], str],
         submit: Callable[[Callable[[], object]], object],
+        failure_watcher: FailureWatcher | None = None,
     ) -> None:
         self._source = source
+        self._failure_watcher = failure_watcher
         self._history = history
         self._notifier = notifier
         self._runner = runner
@@ -315,6 +318,24 @@ class JobsService:
     def job(self, job_id: str) -> Result[JobSpec]:
         return self._find_job(job_id)
 
+    def timezone(self) -> str:
+        return self._timezone()
+
+    def run_record(self, job_id: str, run_id: str) -> Result[RunRecord]:
+        for run in self._history.recent(job_id, limit=HISTORY_WINDOW):
+            if run.run_id == run_id:
+                return Ok(run)
+        return Err("jobs.no_such_run", f"{job_id} 没有 {run_id} 这次运行记录")
+
+    def last_run_failed(self, job_id: str) -> bool:
+        counted = (
+            run
+            for run in self._history.recent(job_id, limit=HISTORY_WINDOW)
+            if run.status is RunStatus.OK or run.is_failure
+        )
+        latest = next(counted, None)
+        return latest is not None and latest.is_failure
+
     def job_card(self, job_id: str, *, notice: str | None = None) -> Result[Card]:
         found = self._find_job(job_id)
         if isinstance(found, Err):
@@ -509,14 +530,23 @@ class JobsService:
         self._history.save(run)
         if run.status is RunStatus.OK:
             self._forget_stall(job.id)
-        self._send_all(
-            decide_run_alerts(
-                run,
-                previous=previous,
-                job=_effective_job(job, trigger),
-                timezone=self._timezone(),
-            )
+        alerts = decide_run_alerts(
+            run,
+            previous=previous,
+            job=_effective_job(job, trigger),
+            timezone=self._timezone(),
         )
+        self._send_all(alerts)
+        self._watch_failure(job, run, alerts=alerts)
+
+    def _watch_failure(self, job: JobSpec, run: RunRecord, *, alerts: list[Alert]) -> None:
+        first_failure = any(alert.kind is AlertKind.FAILURE for alert in alerts)
+        if self._failure_watcher is None or job.is_agent or not first_failure:
+            return
+        try:
+            self._failure_watcher.first_failure(job, run, timezone=self._timezone())
+        except Exception:
+            logger.exception("jobs.failure_watch_failed job=%s run=%s", job.id, run.run_id)
 
     def _report_unrecorded(
         self, job: JobSpec, run: RunRecord, *, error: Exception, trigger: RunTrigger

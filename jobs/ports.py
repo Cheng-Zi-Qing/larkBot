@@ -33,6 +33,10 @@ class RunHistory(Protocol):
     def running_runs(self) -> list[RunningRun]: ...
 
 
+class FailureWatcher(Protocol):
+    def first_failure(self, job: JobSpec, run: RunRecord, *, timezone: str) -> None: ...
+
+
 class StateStore(Protocol):
     def get(self, key: str) -> str | None: ...
 

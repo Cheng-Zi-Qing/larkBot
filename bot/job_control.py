@@ -15,7 +15,15 @@ from bot.command_cards import (
     command_started_card,
 )
 from bot.command_runs import CommandLog
-from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges, Proposal, Proposed
+from bot.job_changes import (
+    PROPOSAL_LIFETIME,
+    RERUN,
+    TRIAL_RUN,
+    FollowUp,
+    PendingJobChanges,
+    Proposal,
+    Proposed,
+)
 from bot.script_cards import script_confirm_card, script_failed_card, script_written_card
 from jobs.cards import escape_markdown
 from jobs.change import (
@@ -31,6 +39,7 @@ from jobs.change import (
     JobEdit,
     View,
 )
+from jobs.diagnosis import DISCUSS_OPERATION, RUN_ID_KEY, discussion_message, run_detail_text
 from jobs.interactive_cards import (
     change_confirm_card,
     change_failed_card,
@@ -38,6 +47,7 @@ from jobs.interactive_cards import (
     closed_card,
     edit_confirm_card,
 )
+from jobs.model import RunRecord
 from jobs.script_spec import ScriptWrite, plan_script_write, uses_script
 from jobs.scripts import MAX_SHOWN_SCRIPTS, ScriptStore
 from jobs.service import JobsService
@@ -45,7 +55,7 @@ from jobs.spec import JobSpec
 from local_files.commands import COMMAND_VERB, CommandOutcome, CommandRequest
 from local_files.redact import redact
 from shared.confirmation import TRIMMED, Answer, parse_confirmation
-from shared.result import Err, Ok
+from shared.result import Err, Ok, Result
 
 type Card = dict[str, Any]
 
@@ -63,9 +73,9 @@ NEEDS_CODE_REASON = (
 QUOTES = "「」『』“”\u2018\u2019\"'"
 TYPED_CODE = re.compile(r"[A-Z0-9]{0,6}")
 COMMAND_RESULTS_SHOWN = 3
-TRIAL_RUN_TITLE = "新任务开始试跑"
-TRIAL_RUN_NOTICE = "确认新增后会立即试跑一次，不等计划时间。"
-TRIAL_RUN_STARTED = "已开始试跑一次，跑完会把结果用卡片发给你"
+DISCUSS_FAILED = "没法开始讨论"
+DISCUSS_STARTED = "开始讨论修复："
+DISCUSS_REASON = "我先看一下这次失败，稍后在对话里回复你。"
 DECISIONS = frozenset(decision.value for decision in Decision)
 CHANGES = frozenset(kind.value for kind in ChangeKind)
 
@@ -99,6 +109,8 @@ class JobControl:
         run_command: Callable[[CommandRequest], CommandOutcome],
         spawn: Callable[[Callable[[], None]], None],
         scripts: ScriptStore,
+        diagnoses: Callable[[str], str | None],
+        start_discussion: Callable[[str, str], None],
     ) -> None:
         self._service = service
         self._pending = pending
@@ -110,6 +122,8 @@ class JobControl:
         self._run_command = run_command
         self._spawn = spawn
         self._scripts = scripts
+        self._diagnoses = diagnoses
+        self._start_discussion = start_discussion
 
     def show_jobs(self, chat_id: str) -> str:
         text = self._service.list_text()
@@ -160,7 +174,8 @@ class JobControl:
             return f"没法{EDIT_VERBS[kind]}：{preview.message}。改好 job_yaml 再提议一次。"
         edit = preview.value.edit
         code = self._new_confirm_code()
-        proposal = self._pending.propose(chat_id, edit, confirm_code=code)
+        follow_up = self._run_after(edit, preview.value.job)
+        proposal = self._pending.propose(chat_id, edit, confirm_code=code, follow_up=follow_up)
         logger.info(
             "bot.job_change_proposed chat_id=%s kind=%s job_id=%s proposal_id=%s",
             chat_id,
@@ -173,7 +188,7 @@ class JobControl:
             preview.value,
             proposal_id=proposal.proposal_id,
             confirm_code=code,
-            notice=TRIAL_RUN_NOTICE if self._will_trial_run(edit, preview.value.job) else "",
+            notice=_notice_of(follow_up),
         )
         if self._channel.send(chat_id, card):
             return (
@@ -214,7 +229,9 @@ class JobControl:
         write = planned.value
         path = self._scripts.path(job_id, file_name)
         code = self._new_confirm_code()
-        proposal = self._pending.propose(chat_id, write, confirm_code=code)
+        found = self._service.job(job_id)
+        follow_up = self._run_after(write, found.value) if isinstance(found, Ok) else None
+        proposal = self._pending.propose(chat_id, write, confirm_code=code, follow_up=follow_up)
         logger.info(
             "bot.script_proposed chat_id=%s job_id=%s file=%s proposal_id=%s",
             chat_id,
@@ -223,7 +240,11 @@ class JobControl:
             proposal.proposal_id,
         )
         card = script_confirm_card(
-            write, path=path, proposal_id=proposal.proposal_id, confirm_code=code
+            write,
+            path=path,
+            proposal_id=proposal.proposal_id,
+            confirm_code=code,
+            notice=_notice_of(follow_up),
         )
         if self._channel.send(chat_id, card):
             return (
@@ -279,7 +300,7 @@ class JobControl:
         if proposal is None or reply in (Reply.OTHER, Reply.NEEDS_CODE):
             self._channel.send(chat_id, closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON))
         elif reply is Reply.CONFIRM:
-            card, follow_up = self._apply(proposal.change, source="text", chat_id=chat_id)
+            card, follow_up = self._apply(proposal, source="text")
             self._channel.send(chat_id, card)
             follow_up()
         else:
@@ -301,8 +322,46 @@ class JobControl:
             self._decide(action, Decision(operation))
         elif operation in CHANGES and job_id:
             self._act(action, JobChange(ChangeKind(operation), job_id))
+        elif operation == DISCUSS_OPERATION and job_id:
+            self._discuss(action, job_id)
         else:
             logger.warning("bot.card_action_invalid event_id=%s", action.event_id)
+
+    def _discuss(self, action: CardAction, job_id: str) -> None:
+        run_id = action.value.get(RUN_ID_KEY, "")
+        found = self._failed_run(job_id, run_id)
+        if isinstance(found, Err):
+            self._channel.send(
+                action.chat_id, closed_card(title=DISCUSS_FAILED, reason=found.message)
+            )
+            return
+        job, run = found.value
+        logger.info("bot.discussion_started job_id=%s run_id=%s", job_id, run_id)
+        self._channel.send(
+            action.chat_id,
+            closed_card(title=f"{DISCUSS_STARTED}{job.name}", reason=DISCUSS_REASON),
+        )
+        self._start_discussion(
+            action.chat_id, discussion_message(job, run, timezone=self._service.timezone())
+        )
+
+    def run_detail(self, job_id: str, run_id: str) -> str:
+        found = self._failed_run(job_id, run_id)
+        if isinstance(found, Err):
+            return f"{found.message}。{LIST_HINT}"
+        job, run = found.value
+        return run_detail_text(
+            job, run, diagnosis=self._diagnoses(run_id), timezone=self._service.timezone()
+        )
+
+    def _failed_run(self, job_id: str, run_id: str) -> Result[tuple[JobSpec, RunRecord]]:
+        found = self._service.job(job_id)
+        if isinstance(found, Err):
+            return found
+        run = self._service.run_record(job_id, run_id)
+        if isinstance(run, Err):
+            return run
+        return Ok((found.value, run.value))
 
     def _decide(self, action: CardAction, decision: Decision) -> None:
         proposal_id = action.value.get(PROPOSAL_ID_KEY, "")
@@ -310,7 +369,7 @@ class JobControl:
         if proposal is None:
             self._replace(action, closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON))
         elif decision is Decision.CONFIRM:
-            card, follow_up = self._apply(proposal.change, source="button", chat_id=action.chat_id)
+            card, follow_up = self._apply(proposal, source="button")
             self._replace(action, card)
             follow_up()
         else:
@@ -336,13 +395,14 @@ class JobControl:
                 return detail.value
         return self._service.list_card(notice=notice)
 
-    def _apply(
-        self, change: Proposed, *, source: str, chat_id: str
-    ) -> tuple[Card, Callable[[], None]]:
+    def _apply(self, proposal: Proposal, *, source: str) -> tuple[Card, Callable[[], None]]:
+        change, chat_id = proposal.change, proposal.chat_id
+        run_again = self._follow_up_run(proposal)
         if isinstance(change, CommandRequest):
             return self._start_command(change, source=source, chat_id=chat_id)
         if isinstance(change, ScriptWrite):
-            return self._write_script(change, source=source), _nothing
+            card, written = self._write_script(change, source=source)
+            return card, run_again if written else _nothing
         applied = (
             self._service.apply_edit(change)
             if isinstance(change, JobEdit)
@@ -351,9 +411,9 @@ class JobControl:
         self._log_applied(change, source=source, code=_code_of(applied))
         if isinstance(applied, Err):
             return change_failed_card(change, message=applied.message), _nothing
-        return change_result_card(applied.value), self._trial_run_after(change, chat_id=chat_id)
+        return change_result_card(applied.value), run_again
 
-    def _write_script(self, write: ScriptWrite, *, source: str) -> Card:
+    def _write_script(self, write: ScriptWrite, *, source: str) -> tuple[Card, bool]:
         written = self._scripts.write(write)
         logger.info(
             "bot.script_written source=%s job_id=%s file=%s code=%s",
@@ -363,35 +423,51 @@ class JobControl:
             _code_of(written),
         )
         if isinstance(written, Err):
-            return script_failed_card(write, message=written.message)
-        return script_written_card(write, path=written.value)
+            return script_failed_card(write, message=written.message), False
+        return script_written_card(write, path=written.value), True
 
-    def _will_trial_run(self, edit: JobEdit, job: JobSpec) -> bool:
-        if edit.kind is not EditKind.ADD or not job.enabled:
-            return False
+    def _run_after(self, change: Proposed, job: JobSpec) -> FollowUp | None:
+        if not job.enabled:
+            return None
+        if isinstance(change, JobEdit) and change.kind is EditKind.ADD:
+            return TRIAL_RUN if self._runs_own_script(job, file_name=None) else None
+        if isinstance(change, JobEdit):
+            return RERUN if self._service.last_run_failed(job.id) else None
+        if isinstance(change, ScriptWrite) and change.previous is not None:
+            uses = self._runs_own_script(job, file_name=change.file_name)
+            return RERUN if uses and self._service.last_run_failed(job.id) else None
+        return None
+
+    def _runs_own_script(self, job: JobSpec, *, file_name: str | None) -> bool:
         if not uses_script(job, self._scripts.directory(job.id)):
             return False
-        script = self._scripts.read(job.id, Path((job.command or ("", ""))[1]).name)
-        return isinstance(script, Ok) and script.value is not None
+        name = Path((job.command or ("", ""))[1]).name
+        script = self._scripts.read(job.id, name)
+        found = isinstance(script, Ok) and script.value is not None
+        return found and file_name in (None, name)
 
-    def _trial_run_after(self, change: JobChange | JobEdit, *, chat_id: str) -> Callable[[], None]:
-        if not isinstance(change, JobEdit):
+    def _follow_up_run(self, proposal: Proposal) -> Callable[[], None]:
+        follow_up, change = proposal.follow_up, proposal.change
+        if follow_up is None or isinstance(change, CommandRequest):
             return _nothing
-        found = self._service.job(change.job_id)
-        if isinstance(found, Err) or not self._will_trial_run(change, found.value):
-            return _nothing
+        job_id, chat_id = change.job_id, proposal.chat_id
 
-        def trial_run() -> None:
-            started = self._service.run_now(change.job_id)
-            logger.info("bot.trial_run job_id=%s code=%s", change.job_id, _code_of(started))
-            reason = (
-                f"{TRIAL_RUN_STARTED}（{started.value}）"
-                if isinstance(started, Ok)
-                else f"没能试跑：{started.message}"
+        def run_again() -> None:
+            started = self._service.run_now(job_id)
+            logger.info(
+                "bot.follow_up_run job_id=%s kind=%s code=%s",
+                job_id,
+                follow_up.kind,
+                _code_of(started),
             )
-            self._channel.send(chat_id, closed_card(title=TRIAL_RUN_TITLE, reason=reason))
+            reason = (
+                f"{follow_up.started}（{started.value}）"
+                if isinstance(started, Ok)
+                else f"没能运行：{started.message}"
+            )
+            self._channel.send(chat_id, closed_card(title=follow_up.title, reason=reason))
 
-        return trial_run
+        return run_again
 
     def _start_command(
         self, request: CommandRequest, *, source: str, chat_id: str
@@ -437,6 +513,10 @@ class JobControl:
 
 def _nothing() -> None:
     return None
+
+
+def _notice_of(follow_up: FollowUp | None) -> str:
+    return follow_up.notice if follow_up is not None else ""
 
 
 def _detail(change: Proposed) -> str:
