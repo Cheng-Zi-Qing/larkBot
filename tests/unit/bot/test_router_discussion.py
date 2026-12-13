@@ -188,3 +188,18 @@ def test_a_discussion_is_tied_to_its_job(limits: ChatToolLimits) -> None:
     limit = limits.for_turn(CHAT)
     assert limit is not None
     assert limit.job_id == "j-sync"
+
+
+def test_a_discussion_keeps_its_history_between_messages(limits: ChatToolLimits) -> None:
+    limits.impose(CHAT, DISCUSSION_TOOLS, purpose="讨论修复", job_id="j-sync")
+    with patch.object(router, "send_reply"), patch.object(router, "_run_task") as run:
+        send("那就把超时改成 10 分钟", "m8")
+
+    assert run.call_args.kwargs["clear_history"] is False
+
+
+def test_an_ordinary_message_starts_fresh(limits: ChatToolLimits) -> None:
+    with patch.object(router, "send_reply"), patch.object(router, "_run_task") as run:
+        send("今天有什么安排", "m9")
+
+    assert run.call_args.kwargs["clear_history"] is True

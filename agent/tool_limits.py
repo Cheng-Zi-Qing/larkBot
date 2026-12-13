@@ -58,6 +58,10 @@ class ChatToolLimits:
             self._save()
             return renewed
 
+    def holds(self, chat_id: str) -> bool:
+        with self._lock:
+            return chat_id in self._by_chat
+
     def close_if_idle(self, chat_id: str) -> bool:
         now = self._clock()
         with self._lock:
@@ -78,13 +82,26 @@ class ChatToolLimits:
     def _save(self) -> None:
         if self._path is None:
             return
-        self._path.parent.mkdir(parents=True, exist_ok=True)
         records = {chat_id: _record(limit) for chat_id, limit in self._by_chat.items()}
-        fd, temporary = tempfile.mkstemp(dir=self._path.parent, prefix=".tool_limits.")
+        try:
+            _write_atomically(self._path, records)
+        except OSError as error:
+            logger.error("agent.tool_limits_unsaved path=%s error=%s", self._path, error)
+
+
+def _write_atomically(path: Path, records: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".tool_limits.")
+    try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(records, handle, ensure_ascii=False)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.chmod(temporary, FILE_MODE)
-        os.replace(temporary, self._path)
+        os.replace(temporary, path)
+    except OSError:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _record(limit: ToolLimit) -> dict[str, object]:

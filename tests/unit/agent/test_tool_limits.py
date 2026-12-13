@@ -196,3 +196,45 @@ def test_a_record_whose_tools_are_not_a_list_is_unreadable(
         .getMessage()
         .startswith(f"agent.tool_limits_unreadable path={path} error=")
     )
+
+
+def test_holding_a_limit_does_not_renew_it() -> None:
+    clock = Clock()
+    limits = ChatToolLimits(clock=clock)
+    limits.impose("c1", TOOLS, purpose="讨论修复")
+    clock.now = T0 + LIMIT_IDLE - timedelta(seconds=1)
+
+    assert limits.holds("c1") is True
+    assert limits.holds("c2") is False
+    clock.now = T0 + LIMIT_IDLE
+    assert limits.close_if_idle("c1") is True
+    assert limits.holds("c1") is False
+
+
+def test_a_failed_save_keeps_the_limit_in_memory_and_is_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("x", encoding="utf-8")
+    limits = ChatToolLimits(clock=Clock(), path=blocker / "tool_limits.json")
+
+    limits.impose("c1", TOOLS, purpose="讨论修复")
+
+    assert limits.for_turn("c1") is not None
+    assert limits.lift("c1") is True
+    assert "agent.tool_limits_unsaved" in caplog.text
+
+
+def test_a_failed_write_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken_dump(*_: object, **__: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(json, "dump", broken_dump)
+    limits = ChatToolLimits(clock=Clock(), path=tmp_path / "tool_limits.json")
+
+    limits.impose("c1", TOOLS, purpose="讨论修复")
+
+    assert list(tmp_path.iterdir()) == []
+    assert "agent.tool_limits_unsaved" in caplog.text

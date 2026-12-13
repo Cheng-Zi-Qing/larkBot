@@ -196,14 +196,14 @@ def _agent_rounds(turn: Turn, messages: list[Message], callbacks: Callbacks = NO
         keeps_memory=setup.limit is None,
     )
     for round_index in range(config.MAX_AGENT_ROUNDS):
-        if callbacks.cancel_event is not None and callbacks.cancel_event.is_set():
-            raise _CancelledError
+        _stop_if_cancelled(callbacks)
         response = state.client.chat(
             messages=state.messages,
             system=setup.system_prompt,
             tools=setup.tool_schemas,
             model=config.LLM_MODEL,
         )
+        _stop_if_cancelled(callbacks)
         _remember_assistant(state, response)
         if response.stop_reason == END_TURN:
             return _finish(state, response)
@@ -252,6 +252,11 @@ def _remember_assistant(state: RunState, response: Any) -> None:
 def _persist(state: RunState, role: str, content: Any) -> None:
     if state.keeps_memory:
         memory.persist_message(state.turn.session_id, role, content)
+
+
+def _stop_if_cancelled(callbacks: Callbacks) -> None:
+    if callbacks.cancel_event is not None and callbacks.cancel_event.is_set():
+        raise _CancelledError
 
 
 def _finish(state: RunState, response: Any) -> str:
@@ -321,6 +326,7 @@ def _paused_for_plan(state: RunState, tool_calls: Sequence[ToolCallLike]) -> str
 
 def _paused_for_approval(state: RunState, tool_calls: Sequence[ToolCallLike]) -> str | None:
     paused = _handle_hitl_pause(state, tool_calls)
+    _stop_if_cancelled(state.callbacks)
     if paused is not None:
         state.plan_state.approved_calls = sorted(state.approved_calls)
         state.plan_state.persist(state.turn.chat_id)

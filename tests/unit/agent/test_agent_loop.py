@@ -15,6 +15,7 @@ import personas
 from agent import loop, tool_limits
 from agent.approvals import call_signature
 from agent.diagnosis import DISCUSSION_PURPOSE, DISCUSSION_TOOLS
+from agent.executor import ExecResult
 from agent.planner import (
     PlanState,
     _persisted_plans,
@@ -477,3 +478,40 @@ def test_only_turns_outside_a_discussion_reach_the_session_store(
 
     assert reply == "好"
     assert memory.persist_message.call_count == saved
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        answer("讨论结论"),
+        tools_round(("submit_plan", {"steps": ["修改脚本"]})),
+        tools_round(("local_read", {"path": "~/x"})),
+    ],
+)
+def test_a_run_cancelled_while_the_model_answers_keeps_nothing(response: LLMResponse) -> None:
+    cancel = threading.Event()
+    client = ScriptedClient(response, on_chat=cancel.set)
+
+    with pytest.raises(loop._CancelledError):
+        run_rounds(client, cancel_event=cancel)
+
+    assert not awaits_answer(CHAT)
+
+
+def test_a_run_cancelled_while_its_tools_run_keeps_nothing() -> None:
+    keep_plan(PlanState(steps=["写文档"], confirmed=True, total_steps=1))
+    cancel = threading.Event()
+    client = ScriptedClient(
+        tools_round(("read_doc", {"doc": "x"}), ("create_doc", {"title": "周报"}))
+    )
+
+    def cancel_while_running(*_: object) -> ExecResult:
+        cancel.set()
+        return ExecResult()
+
+    with (
+        patch("agent.loop.execute_round", side_effect=cancel_while_running),
+        pytest.raises(loop._CancelledError),
+    ):
+        run_rounds(client, cancel_event=cancel)
+    assert not awaits_answer(CHAT)

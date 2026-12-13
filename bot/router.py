@@ -226,7 +226,12 @@ def _route(incoming: _Incoming) -> None:
     if _plan_awaits_answer(incoming.chat_id):
         _answer_plan(incoming)
         return
-    _start(incoming, incoming.content, clear_history=True)
+    _start(incoming, incoming.content, clear_history=not _in_discussion(incoming.chat_id))
+
+
+def _in_discussion(chat_id: str) -> bool:
+    limits = tool_limits.installed()
+    return limits is not None and limits.holds(chat_id)
 
 
 def _is_duplicate(incoming: _Incoming, event_id: str) -> bool:
@@ -361,7 +366,7 @@ def _replace(incoming: _Incoming, active: _ChatTask) -> None:
         incoming.chat_id,
         f"⏹️ 已取消旧任务: {active.original_message[:TITLE_CHARS]}\n▶️ 开始新任务",
     )
-    _start(incoming, incoming.content, clear_history=True)
+    _start(incoming, incoming.content, clear_history=not _in_discussion(incoming.chat_id))
 
 
 _WHILE_RUNNING: dict[str, Callable[[_Incoming, _ChatTask], None]] = {

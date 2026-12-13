@@ -175,17 +175,54 @@ def plan_waiting() -> Iterator[None]:
 
 
 @pytest.mark.usefixtures("plan_waiting")
-def test_a_plain_answer_goes_to_the_waiting_plan_not_the_job_card(
+@pytest.mark.parametrize("answer", ["执行", "确认", "好的", "取消"])
+def test_a_plain_answer_with_a_plan_and_a_card_waiting_asks_which(
+    rig: Rig,  # noqa: F811
+    routed: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    answer: str,
+) -> None:
+    replies: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        transport, "send_reply", lambda chat_id, text: replies.append((chat_id, text))
+    )
+    rig.control.propose(CHAT, JobChange(ChangeKind.RUN, "b"))
+
+    inbox.handle_event(message(answer, message_id=f"m-both-{answer}"))
+
+    assert routed == []
+    assert replies == [(CHAT, inbox.BOTH_WAITING_REPLY)]
+    assert rig.harness.runner.calls == []
+    assert rig.pending.current(CHAT) is not None
+
+
+@pytest.mark.usefixtures("plan_waiting")
+@pytest.mark.parametrize(("answer", "forwarded"), [("执行计划", "执行"), ("取消计划。", "取消")])
+def test_naming_the_plan_answers_the_plan(
+    rig: Rig,  # noqa: F811
+    routed: list[dict[str, Any]],
+    answer: str,
+    forwarded: str,
+) -> None:
+    rig.control.propose(CHAT, JobChange(ChangeKind.RUN, "b"))
+
+    inbox.handle_event(message(answer, message_id="m-plan"))
+
+    assert [event["content"] for event in routed] == [forwarded]
+    assert rig.pending.current(CHAT) is not None
+
+
+@pytest.mark.usefixtures("plan_waiting")
+def test_other_talk_with_a_plan_waiting_reaches_the_agent_and_keeps_the_card(
     rig: Rig,  # noqa: F811
     routed: list[dict[str, Any]],
 ) -> None:
     rig.control.propose(CHAT, JobChange(ChangeKind.RUN, "b"))
-    event = message("执行", message_id="m-plan-answer")
+    event = message("先把第二步改成只读", message_id="m-adjust")
 
     inbox.handle_event(event)
 
     assert routed == [event]
-    assert rig.harness.runner.calls == []
     assert rig.pending.current(CHAT) is not None
 
 
