@@ -330,6 +330,18 @@ jobs:
 - `sheet_chart`：按数据范围生成基础图表（+chart-create-basic）
 - 原来的 `read_sheet`、`create_sheet`、`append_sheet`、`find_sheet` 保留，内部改成调用上面这些，对外的名字不变
 
+实现时的调整（PR 12b，9.6）：
+- 修了一个问题：lark-cli 1.0.100 已经没有 `sheets +read`、`+create`、`+append`、`+find`，原来的 `read_sheet`、`create_sheet`、`append_sheet`、`find_sheet` 全部报 unknown subcommand。四个工具名字和参数不变，内部分别改成 `+table-get`、`+workbook-create --values`、`+workbook-info` 加 `+table-put --mode append`、`+cells-search`
+- 新工具 `sheet_read`、`sheet_write`、`sheet_create`、`sheet_chart`；`sheet_write` 和 `sheet_create` 都用带类型的表（列名、行、dtypes、数字格式），不再提供 CSV 写入，避免数字和日期变成文本
+- 参数校验和命令拼装在 `docs_access/sheets.py`，进了变异测试；工具走 `docs_access` 的网关
+- 确认规则：`sheet_write` 覆盖写要确认，追加不用；`sheet_create` 和 `create_doc` 一样要确认；`sheet_chart` 不用确认
+- 写入结果里任何一层出现非成功状态（`partial_success`、`failed`）或非空的 `warnings`、`formula_errors`、`errors`，都按失败处理，提示先读表格核对
+- `sheet_write` 追加前先查子表在不在，不在就拒绝：追加不写表头，也不要求确认，子表名写错不能悄悄新建一张没表头的子表
+- `append_sheet` 按每列的值推断类型（全是整数用 int64，有小数用 float64，全是布尔用 bool），不然 `+table-put` 会把数字写成文本
+- 还没在真实表格上验证 `+workbook-info` 和 `+table-put` 的返回结构，冒烟第 20–23 步覆盖
+- 用户身份要有表格权限（至少 `sheets:spreadsheet:read`，写入另需写权限）；本机的用户登录没有，`--dry-run` 校验命令格式时用的是 bot 身份
+- 冒烟清单加了第 20–23 步
+
 ### 9.7 控制工具数量
 
 工具从约 70 个增加到 90 个左右，每个角色只加载自己需要的工具类别（沿用现有的 `PERSONA_CATEGORIES`，并改成按会话取角色）。加上 R10 的 prompt 缓存，新增工具对费用和响应速度的影响可以控制住。

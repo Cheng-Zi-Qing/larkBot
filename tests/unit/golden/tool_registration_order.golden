@@ -42,6 +42,10 @@ read_sheet
 create_sheet
 append_sheet
 find_sheet
+sheet_read
+sheet_write
+sheet_create
+sheet_chart
 get_agenda
 create_event
 check_freebusy

@@ -45,7 +45,7 @@ bot/            飞书事件入口：consumer、supervisor（consumer 退出后�
 agent/          agent 循环：loop、gate、planner、executor、history、progress
 tools/          飞书工具：__init__ 是注册表和执行，其余每个文件一个领域（im、docs、base、sheets…），按 TOOL_DOMAINS 的顺序注册
 memory/         SQLite 记忆：store（连接和建表）、session、cache、doc_index、summary、recall
-docs_access/     飞书文档读写：requests（参数校验、lark-cli 命令和确认规则，纯函数）、undo（撤销该退到哪个版本，纯函数）、gateway（调 lark-cli）、tools（read_doc、edit_doc 和版本记录）、journal（从 doc_audit 读 bot 的写入记录）、history（撤销、历史版本、回滚、画板）、collab（评论、复制、协作者的参数和命令，纯函数）、collab_tools（评论、复制、协作者工具）
+docs_access/     飞书文档读写：requests（参数校验、lark-cli 命令和确认规则，纯函数）、undo（撤销该退到哪个版本，纯函数）、gateway（调 lark-cli）、tools（read_doc、edit_doc 和版本记录）、journal（从 doc_audit 读 bot 的写入记录）、history（撤销、历史版本、回滚、画板）、collab（评论、复制、协作者的参数和命令，纯函数）、collab_tools（评论、复制、协作者工具）、sheets（表格的参数校验和命令，纯函数）、sheet_tools（表格工具）
 agent/approvals.py  高危调用签名（工具名 + 规范化参数哈希），确认只放行签名一致的那次调用
 personas/  persona_tools/  workflows/   角色、角色专用工具、工作流模板
 llm.py  config.py  hooks.py  logger.py  web_tools.py  embedding.py  plan_tool.py
