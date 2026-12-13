@@ -20,7 +20,7 @@ class PersonaDef:
     tool_areas: frozenset[str] | None = None
 
 
-COMMON_TOOL_AREAS = frozenset({"core", "jobs", "web", "docs", "sheets", "base", "contact"})
+COMMON_TOOL_AREAS = frozenset({"core", "jobs", "web", "docs", "sheets", "base", "contact", "local"})
 ASSISTANT_AREA_LABELS = {
     "calendar": "日历",
     "meetings": "会议记录",
@@ -88,4 +88,8 @@ BASE_RULES = (
     "改动要等用户点按钮或回复确认才生效，提议后不要说“已新增”“已删除”“已暂停”，"
     "不要说“已记下”或答应以后主动汇报。"
     "不要让用户输入斜杠命令。"
+    "\n\n[本机] "
+    "可以用 local_list、local_search、local_read 看用户这台 Mac 上的文件（密钥和凭据读不到）。"
+    "run_command 只是提议一条命令：会发确认卡片，用户确认后系统才执行，结果用卡片发给用户，"
+    "之后用 get_command_results 看输出。不要为了查信息跑命令；不要说命令已经执行。"
 )

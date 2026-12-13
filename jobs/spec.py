@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import io
 import re
-import unicodedata
 from dataclasses import dataclass
 from datetime import time, timedelta
 from types import NoneType
@@ -16,6 +15,7 @@ from ruamel.yaml.scalarstring import LiteralScalarString
 
 from jobs.change import JobEdit
 from jobs.schedule import Schedule, parse_duration, parse_schedule
+from shared.hidden_text import has_hidden_characters
 from shared.result import Err, Ok, Result
 
 DEFAULT_TIMEZONE = "Asia/Shanghai"
@@ -34,8 +34,6 @@ APPEND_GRANTS = frozenset({"append_doc", "append_sheet_rows"})
 VALUE_ERROR_PREFIX = "Value error, "
 
 MAX_JOB_YAML_CHARS = 4000
-HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Co", "Cs"})
-VISIBLE_CONTROLS = frozenset({"\n", "\t"})
 
 
 DOC_KINDS = frozenset({"docx", "wiki"})
@@ -254,13 +252,9 @@ def _plain_problem(value: object) -> Err | None:
     if isinstance(value, list):
         return next(filter(None, map(_plain_problem, value)), None)
     if isinstance(value, str):
-        hidden = any(
-            unicodedata.category(char) in HIDDEN_CATEGORIES and char not in VISIBLE_CONTROLS
-            for char in value
-        )
         return (
             Err("jobs.hidden_characters", "任务里不能有看不见的控制字符或格式字符")
-            if hidden
+            if has_hidden_characters(value)
             else None
         )
     return None if isinstance(value, bool | int | float | NoneType) else _not_plain()

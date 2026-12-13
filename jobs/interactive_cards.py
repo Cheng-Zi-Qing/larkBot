@@ -83,7 +83,7 @@ def job_list_card(
                 )
             )
         )
-        elements.append(_button_row(_job_buttons(job, running=running, view=View.LIST)))
+        elements.append(button_row(_job_buttons(job, running=running, view=View.LIST)))
     if len(jobs) > MAX_JOBS_IN_LIST:
         elements.append(markdown_element(f"还有 {len(jobs) - MAX_JOBS_IN_LIST} 个任务没有列出"))
     return build_card(
@@ -104,7 +104,7 @@ def job_detail_card(
     elements.append(markdown_element(_run_lines(runs, timezone) or NO_RUNS_TEXT))
     if runs:
         elements.append(markdown_element(output_block(runs[0].output_tail, DETAIL_OUTPUT_LINES)))
-    elements.append(_button_row(_job_buttons(job, running=running, view=View.DETAIL)))
+    elements.append(button_row(_job_buttons(job, running=running, view=View.DETAIL)))
     return build_card(
         title=job.name,
         template="blue" if job.enabled else "grey",
@@ -135,14 +135,14 @@ def change_confirm_card(change: JobChange, *, job: JobSpec, proposal_id: str) ->
         elements.append(markdown_element(DELETE_NOTE))
     elements += [
         markdown_element(CONFIRM_HINT),
-        _button_row(
+        button_row(
             [
-                _button(
+                button(
                     f"确认{change.verb}",
                     decision_value(Decision.CONFIRM, proposal_id),
                     style="danger" if deleting else "primary",
                 ),
-                _button("取消", decision_value(Decision.CANCEL, proposal_id)),
+                button("取消", decision_value(Decision.CANCEL, proposal_id)),
             ]
         ),
     ]
@@ -162,14 +162,14 @@ def edit_confirm_card(preview: EditPreview, *, proposal_id: str, confirm_code: s
         markdown_element(EDIT_YAML_TITLE),
         markdown_element(code_block(edit.job_yaml.strip())),
         markdown_element(edit_hint(confirm_code)),
-        _button_row(
+        button_row(
             [
-                _button(
+                button(
                     f"确认{edit.verb}",
                     decision_value(Decision.CONFIRM, proposal_id),
                     style="primary",
                 ),
-                _button("取消", decision_value(Decision.CANCEL, proposal_id)),
+                button("取消", decision_value(Decision.CANCEL, proposal_id)),
             ]
         ),
     ]
@@ -316,14 +316,14 @@ def _job_buttons(job: JobSpec, *, running: bool, view: View) -> list[Card]:
     toggle = JobChange(ChangeKind.PAUSE if job.enabled else ChangeKind.RESUME, job.id)
     run = JobChange(ChangeKind.RUN, job.id)
     delete = JobChange(ChangeKind.DELETE, job.id)
-    buttons = [_button(toggle.verb, change_value(toggle, view=view))]
+    buttons = [button(toggle.verb, change_value(toggle, view=view))]
     if not running:
-        buttons.append(_button(run.verb, change_value(run, view=view)))
-    buttons.append(_button(delete.verb, change_value(delete, view=view), style="danger"))
+        buttons.append(button(run.verb, change_value(run, view=view)))
+    buttons.append(button(delete.verb, change_value(delete, view=view), style="danger"))
     return buttons
 
 
-def _button(label: str, value: dict[str, str], *, style: ButtonStyle = "default") -> Card:
+def button(label: str, value: dict[str, str], *, style: ButtonStyle = "default") -> Card:
     return {
         "tag": "button",
         "text": {"tag": "plain_text", "content": label},
@@ -333,7 +333,7 @@ def _button(label: str, value: dict[str, str], *, style: ButtonStyle = "default"
     }
 
 
-def _button_row(buttons: list[Card]) -> Card:
+def button_row(buttons: list[Card]) -> Card:
     return {
         "tag": "column_set",
         "horizontal_spacing": "8px",

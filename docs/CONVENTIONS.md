@@ -104,6 +104,10 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.persona_rules_failed` | `PERSONA_RULES_FILE` 存在但读不出来，按没有处理 |
 | `bot.job_change_proposed` | 产生一条待确认的任务改动（chat_id、kind、job_id、proposal_id），确认卡片已发出或发送失败 |
 | `bot.job_change_applied` | 任务改动已执行（source 是 text 或 button，code 是 ok 或错误码） |
+| `bot.command_proposed` | 产生一条待确认的本机命令（chat_id、proposal_id、cwd），确认卡片已发出或发送失败 |
+| `bot.command_started` | 你确认后命令开始执行（source 是 text 或 button，cwd） |
+| `bot.command_finished` | 命令结束（cwd、exit_code；超时、取消或启动失败时 exit_code 为 None） |
+| `bot.command_crashed` | 执行命令的后台线程里出了意外错误（带堆栈）；仍会记一条失败结果并发失败卡片 |
 | `bot.card_action_rejected` | 卡片按钮不是 `OWNER_OPEN_ID` 点的，已丢弃 |
 | `bot.card_action_invalid` | 按钮回调的事件或 value 格式不对，已丢弃 |
 | `bot.card_action_failed` | 处理一次按钮回调时抛了意外异常；监听进程继续处理后面的点击 |
@@ -156,6 +160,15 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `jobs.id_changed` | 修改任务时 `job_yaml` 里的 id 和要改的任务不一样 | `jobs.service.preview_edit`、`jobs.store.replace` |
 | `jobs.empty_file` | 原来有任务的 jobs.yaml 变成了空文件，继续用上一份配置 | `jobs.store.YamlJobsStore` |
 | `jobs.rewrite_invalid` | 暂停、恢复、删除、新增或修改后生成的 jobs.yaml 解析不了，没有写入，原文件不变 | `jobs.store.YamlJobsStore` |
+| `local.outside_roots` | 路径不在 `LOCAL_READ_ROOTS` 里（默认 `~`） | `local_files.policy.LocalAccess` |
+| `local.denied` | 路径可能有密钥或登录凭据：用户目录第一层所有以 `.` 开头的条目和 `~/Library`，任何位置的 `.ssh`、`.git`、`.claude` 等目录，`.env`、私钥、`*_history` 等文件名（见 `local_files.policy`），larkBot 自己的 `data/`、`logs/`、`.env` 和任务文件；名字先做 NFKC 和 casefold 再比，路径用打开后的真实路径再查一遍；另外拒绝有多个硬链接的文件和内容里有私钥的文件 | `local_files.policy.LocalAccess`、`local_files.reader` |
+| `local.not_found` | 路径不存在 | `local_files.reader.resolve` |
+| `local.not_a_file` / `local.not_a_directory` | 读文件给了目录，或列目录、执行命令给了文件 | `local_files.reader`、`local_files.commands` |
+| `local.not_text` / `local.too_large` | 文件是二进制，或超过 2MB | `local_files.reader.read_file` |
+| `local.unreadable` | 文件打不开（比如没有权限） | `local_files.reader` |
+| `local.hidden_characters` | 命令里有看不见的控制字符或格式字符（包括 `\r` 和双向控制符），卡片上看到的会和实际执行的不一样 | `local_files.commands.parse_request` |
+| `local.empty_search` | 搜索时 `name_glob` 和 `contains` 都没给 | `local_files.reader.search` |
+| `local.bad_command` | 命令为空、超过 4000 字或 40 行、有成片的空行或空格，执行目录名里有反引号或看不见的字符，或超时不是 1 到 30 的整数 | `local_files.commands.parse_request` |
 | `plan_doc.create_failed` | 新建「larkBot 执行计划」文档失败，或 lark-cli 输出里没有文档 id 和链接 | `bot.plan_doc.LarkPlanDoc.create` |
 | `plan_doc.share_failed` | 给 `OWNER_OPEN_ID` 加文档的可管理权限失败；文档照常使用 | `bot.plan_doc.LarkPlanDoc.share` |
 | `plan_doc.append_failed` | 往计划文档末尾追加一条记录失败或超时 | `bot.plan_doc.LarkPlanDoc.append` |
@@ -246,7 +259,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 - 已知限制：退出时取消只在两轮之间和工具子进程上生效，一次正在进行的 LLM 请求要等它返回，可能超过 launchd 的退出等待被强杀；这时 `running` 行在下次启动时标成 interrupted
 - 对话里新增、修改任务（`propose_job_change` 的 `add`、`modify`）：模型给出一个任务的完整 YAML，先解码成普通的值（别名、合并键、转义都展开，标签、日期、看不见的字符和超长内容直接拒绝），再写成规范的 YAML（`jobs.spec.canonical_job_yaml`）。卡片上展示的、校验的、写入文件的都是这一份规范文本，所以看到的就是会生效的。不合格的直接回给模型改；合格的发确认卡片，卡片上有改了哪些字段和要写入的完整 YAML
 - 只有你点卡片按钮，或回复「确认」加卡片上的 4 位确认码才写入（先做 NFKC 规范化，空白、句末标点和引号不影响，不分大小写）。只回「确认」、码不对或像在输码时提示去看最新那张卡片，提示里不写码，提议保留；以「确认」开头的普通问题照常交给模型。确认码只出现在卡片上，从不告诉模型：卡片发不出去时这次提议直接作废。按钮的值里不能带出新增或修改，只能确认一条已有的提议。写入前按当前文件再校验一次，id 冲突或任务已不在时不写
-
+- 本机文件和命令：`local_list`、`local_search`、`local_read` 只读 `LOCAL_READ_ROOTS` 下的文件，路径先解析符号链接，再按 `local_files.policy` 排除密钥和凭据；搜索跳过符号链接和依赖目录。`run_command` 只提议，和新增任务一样发卡片（完整命令、目录、超时）并要按钮或确认码，确认后在后台线程执行，只继承 `PATH`、`HOME`、`LANG`；结果卡片发给你，最近 10 条结果在内存里，模型用 `get_command_results` 看；交给模型的命令输出和文件内容会先把常见格式的密钥打码（`local_files.redact`）。输出用 `tail` 只留末尾，不会全部进内存。确认码从不交给模型，卡片发不出去就作废。无人值守的 agent 任务没有这些工具
 
 ## 例外记录
 

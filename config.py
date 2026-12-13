@@ -6,7 +6,9 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from jobs.settings import load_settings
+from jobs.settings import DEFAULT_DB_PATH as DEFAULT_JOBS_DB_PATH
+from jobs.settings import DEFAULT_JOBS_FILE, load_settings
+from jobs.settings import DEFAULT_LOG_DIR as DEFAULT_JOBS_LOG_DIR
 from shared.result import Err
 
 load_dotenv()
@@ -52,6 +54,12 @@ MAX_RETRIES = int(os.getenv("MAX_RETRIES", "1"))
 MAX_AGENT_ROUNDS = int(os.getenv("MAX_AGENT_ROUNDS", "15"))
 HOOKS_CUSTOM_DIR = Path(os.getenv("HOOKS_CUSTOM_DIR", "./hooks_custom"))
 TOOLS_CUSTOM_DIR = Path(os.getenv("TOOLS_CUSTOM_DIR", "./tools_custom"))
+PROJECT_ROOT = Path(__file__).resolve().parent
+LOCAL_READ_ROOTS = tuple(
+    Path(root.strip()).expanduser().resolve()
+    for root in os.getenv("LOCAL_READ_ROOTS", "~").split(os.pathsep)
+    if root.strip()
+)
 PERSONA_RULES_FILE = Path(os.getenv("PERSONA_RULES_FILE", "./personas_custom/rules.md"))
 
 # --- Web Search ---
@@ -62,6 +70,16 @@ EXA_API_KEY = os.getenv("EXA_API_KEY", "")
 LLM_SUMMARY_MODEL = os.getenv("LLM_SUMMARY_MODEL", "") or LLM_MODEL
 SESSION_TIMEOUT_HOURS = int(os.getenv("SESSION_TIMEOUT_HOURS", "4"))
 DB_PATH = os.getenv("DB_PATH", "./data/memory.db")
+LOCAL_PRIVATE_PATHS = (
+    PROJECT_ROOT / "data",
+    PROJECT_ROOT / "logs",
+    PROJECT_ROOT / ".env",
+    Path(DB_PATH).resolve(),
+    LOG_DIR.resolve(),
+    Path(os.getenv("JOBS_FILE", DEFAULT_JOBS_FILE)).resolve(),
+    Path(os.getenv("JOBS_DB_PATH", DEFAULT_JOBS_DB_PATH)).resolve(),
+    Path(os.getenv("JOBS_LOG_DIR", DEFAULT_JOBS_LOG_DIR)).resolve(),
+)
 
 # --- Reflect ---
 REFLECT_INTERVAL = int(os.getenv("REFLECT_INTERVAL", "3"))  # 每 N 步触发反思（0=禁用）

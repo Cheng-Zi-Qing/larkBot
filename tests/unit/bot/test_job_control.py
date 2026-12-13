@@ -8,9 +8,11 @@ from typing import Any
 import pytest
 
 from bot.card_actions import CardAction
+from bot.command_runs import CommandLog
 from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges
 from bot.job_control import JobControl
 from jobs.change import ChangeKind, JobChange
+from local_files import commands
 from tests.builders import build_job
 from tests.unit.jobs.test_interactive_cards import buttons_of, header_of, markdown_of
 from tests.unit.jobs.test_service import Harness, build_harness, run_ok
@@ -79,6 +81,9 @@ def build_rig() -> Rig:
         owner_open_id=OWNER,
         is_duplicate=is_duplicate,
         new_confirm_code=lambda: CODE,
+        command_log=CommandLog(clock=harness.clock.now),
+        run_command=commands.run,
+        spawn=lambda task: task(),
     )
     return Rig(control, channel, harness, pending)
 
