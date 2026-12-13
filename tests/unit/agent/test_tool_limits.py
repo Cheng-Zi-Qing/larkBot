@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -143,3 +144,55 @@ def test_an_unreadable_file_keeps_every_chat_unlimited_and_is_reported(
 
     assert limits.for_turn("c1") is None
     assert "agent.tool_limits_unreadable" in caplog.text
+
+
+def test_a_limit_without_a_job_is_tied_to_none() -> None:
+    limits = ChatToolLimits(clock=Clock())
+
+    assert limits.impose("c1", TOOLS, purpose="讨论修复").job_id == ""
+
+
+def test_the_saved_file_is_readable_utf8_in_a_new_folder(tmp_path: Path) -> None:
+    path = tmp_path / "a" / "b" / "tool_limits.json"
+
+    ChatToolLimits(clock=Clock(), path=path).impose("c1", TOOLS, purpose="讨论修复", job_id="j1")
+
+    assert json.loads(path.read_bytes().decode("utf-8")) == {
+        "c1": {
+            "tools": ["local_read"],
+            "purpose": "讨论修复",
+            "expires_at": (T0 + LIMIT_IDLE).isoformat(),
+            "job_id": "j1",
+        }
+    }
+    assert "讨论修复" in path.read_text(encoding="utf-8")
+    assert [entry.name for entry in path.parent.iterdir()] == ["tool_limits.json"]
+
+
+def test_a_saved_limit_without_a_job_loads_with_none(tmp_path: Path) -> None:
+    path = tmp_path / "tool_limits.json"
+    record = {"tools": ["local_read"], "purpose": "讨论修复", "expires_at": T0.isoformat()}
+    path.write_text(json.dumps({"c1": record}), encoding="utf-8")
+
+    limit = ChatToolLimits(clock=Clock(), path=path).for_turn("c1")
+
+    assert limit is not None
+    assert limit.job_id == ""
+
+
+@pytest.mark.parametrize("tools", ["local_read", None, 3])
+def test_a_record_whose_tools_are_not_a_list_is_unreadable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, tools: object
+) -> None:
+    path = tmp_path / "tool_limits.json"
+    record = {"tools": tools, "purpose": "讨论修复", "expires_at": T0.isoformat()}
+    path.write_text(json.dumps({"c1": record}), encoding="utf-8")
+
+    limits = ChatToolLimits(clock=Clock(), path=path)
+
+    assert limits.for_turn("c1") is None
+    assert (
+        caplog.records[-1]
+        .getMessage()
+        .startswith(f"agent.tool_limits_unreadable path={path} error=")
+    )
