@@ -3,8 +3,9 @@ from __future__ import annotations
 import logging
 import secrets
 import signal
+import threading
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime
@@ -13,6 +14,7 @@ from types import FrameType
 from agent.unattended import UnattendedAgent
 from bot import job_control, jobs_commands
 from bot.card_actions import CardListener, start_card_listener
+from bot.command_runs import CommandLog
 from bot.job_changes import PendingJobChanges
 from bot.job_control import JobControl
 from bot.plan_doc import LarkPlanDoc
@@ -26,6 +28,7 @@ from jobs.process_start import PsStartTime
 from jobs.service import JobsService
 from jobs.settings import JobsSettings, load_settings
 from jobs.state import SqliteStateStore
+from local_files import commands
 from plans import journal as plan_journal
 from plans.journal import PlanDoc, PlanJournal, configured_link
 from shared.errors import InvariantError
@@ -36,6 +39,7 @@ CONFIRM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 CONFIRM_CODE_LENGTH = 4
 PLAN_DOC_SETTING = "PLAN_DOC"
 PLAN_WRITER_THREAD = "plan-doc"
+COMMAND_THREAD = "local-command"
 
 
 logger = logging.getLogger(__name__)
@@ -140,7 +144,14 @@ def build_job_control(service: JobsService, settings: JobsSettings) -> JobContro
         owner_open_id=settings.owner_open_id,
         is_duplicate=dedup_check,
         new_confirm_code=new_confirm_code,
+        command_log=CommandLog(clock=wiring.SystemClock().now),
+        run_command=commands.run,
+        spawn=_spawn_command,
     )
+
+
+def _spawn_command(task: Callable[[], None]) -> None:
+    threading.Thread(target=task, name=COMMAND_THREAD, daemon=True).start()
 
 
 def new_confirm_code() -> str:

@@ -8,6 +8,12 @@ from enum import StrEnum
 from typing import Any, Protocol
 
 from bot.card_actions import CardAction
+from bot.command_cards import (
+    command_confirm_card,
+    command_result_card,
+    command_started_card,
+)
+from bot.command_runs import CommandLog
 from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges, Proposal
 from jobs.cards import escape_markdown
 from jobs.change import (
@@ -31,6 +37,7 @@ from jobs.interactive_cards import (
     edit_confirm_card,
 )
 from jobs.service import JobsService
+from local_files.commands import COMMAND_VERB, CommandOutcome, CommandRequest
 from shared.confirmation import TRIMMED, Answer, parse_confirmation
 from shared.result import Err, Ok
 
@@ -44,11 +51,12 @@ LIST_HINT = "先调用 list_jobs 查看有哪些任务。"
 CONFIRM_PREFIX = "确认"
 NEEDS_CODE_TITLE = "还没有执行"
 NEEDS_CODE_REASON = (
-    "确认码不对或没带。请看最新那张「确认{verb}」卡片（`{job_id}`）：核对内容后点卡片上的按钮，"
+    "确认码不对或没带。请看最新那张「确认{verb}」卡片{detail}：核对内容后点卡片上的按钮，"
     "或回复卡片上写的「确认」加确认码。"
 )
 QUOTES = "「」『』“”\u2018\u2019\"'"
 TYPED_CODE = re.compile(r"[A-Z0-9]{0,6}")
+COMMAND_RESULTS_SHOWN = 3
 DECISIONS = frozenset(decision.value for decision in Decision)
 CHANGES = frozenset(kind.value for kind in ChangeKind)
 
@@ -78,6 +86,9 @@ class JobControl:
         owner_open_id: str,
         is_duplicate: Callable[[str], bool],
         new_confirm_code: Callable[[], str],
+        command_log: CommandLog,
+        run_command: Callable[[CommandRequest], CommandOutcome],
+        spawn: Callable[[Callable[[], None]], None],
     ) -> None:
         self._service = service
         self._pending = pending
@@ -85,6 +96,9 @@ class JobControl:
         self._owner_open_id = owner_open_id
         self._is_duplicate = is_duplicate
         self._new_confirm_code = new_confirm_code
+        self._command_log = command_log
+        self._run_command = run_command
+        self._spawn = spawn
 
     def show_jobs(self, chat_id: str) -> str:
         text = self._service.list_text()
@@ -156,6 +170,27 @@ class JobControl:
             "请告诉用户卡片发送失败，稍后再说一遍；不要让用户回复确认。"
         )
 
+    def propose_command(self, chat_id: str, request: CommandRequest) -> str:
+        code = self._new_confirm_code()
+        proposal = self._pending.propose(chat_id, request, confirm_code=code)
+        logger.info(
+            "bot.command_proposed chat_id=%s proposal_id=%s cwd=%s",
+            chat_id,
+            proposal.proposal_id,
+            request.cwd,
+        )
+        card = command_confirm_card(request, proposal_id=proposal.proposal_id, confirm_code=code)
+        if self._channel.send(chat_id, card):
+            return (
+                "已把完整命令和目录用确认卡片发给用户。用户确认后系统才会执行，结果用卡片发给用户；"
+                "之后用 get_command_results 看输出。现在还没有执行，不要说已经执行。"
+            )
+        self._pending.discard(chat_id)
+        return "确认卡片没发出去，命令没有提议，也没有执行。请告诉用户卡片发送失败，稍后再说一遍。"
+
+    def command_results(self) -> str:
+        return self._command_log.text(limit=COMMAND_RESULTS_SHOWN)
+
     def awaits_answer(self, sender_id: str, chat_id: str) -> bool:
         return sender_id == self._owner_open_id and self._pending.current(chat_id) is not None
 
@@ -173,18 +208,21 @@ class JobControl:
             and waiting.confirm_code is not None
             and _reply_to(waiting, text) is Reply.NEEDS_CODE
         ):
-            hint = NEEDS_CODE_REASON.format(verb=waiting.change.verb, job_id=waiting.change.job_id)
+            hint = NEEDS_CODE_REASON.format(
+                verb=waiting.change.verb, detail=_detail(waiting.change)
+            )
             self._channel.send(chat_id, closed_card(title=NEEDS_CODE_TITLE, reason=hint))
             return
         proposal = self._pending.take(chat_id)
         reply = _reply_to(proposal, text) if proposal is not None else Reply.OTHER
         if proposal is None or reply in (Reply.OTHER, Reply.NEEDS_CODE):
-            card = closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON)
+            self._channel.send(chat_id, closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON))
         elif reply is Reply.CONFIRM:
-            card = self._apply(proposal.change, source="text")
+            card, follow_up = self._apply(proposal.change, source="text", chat_id=chat_id)
+            self._channel.send(chat_id, card)
+            follow_up()
         else:
-            card = self._cancelled(proposal.change)
-        self._channel.send(chat_id, card)
+            self._channel.send(chat_id, self._cancelled(proposal.change))
 
     def handle_action(self, action: CardAction) -> None:
         if action.operator_id != self._owner_open_id:
@@ -209,12 +247,13 @@ class JobControl:
         proposal_id = action.value.get(PROPOSAL_ID_KEY, "")
         proposal = self._pending.take(action.chat_id, proposal_id=proposal_id)
         if proposal is None:
-            card = closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON)
+            self._replace(action, closed_card(title=EXPIRED_TITLE, reason=EXPIRED_REASON))
         elif decision is Decision.CONFIRM:
-            card = self._apply(proposal.change, source="button")
+            card, follow_up = self._apply(proposal.change, source="button", chat_id=action.chat_id)
+            self._replace(action, card)
+            follow_up()
         else:
-            card = self._cancelled(proposal.change)
-        self._replace(action, card)
+            self._replace(action, self._cancelled(proposal.change))
 
     def _act(self, action: CardAction, change: JobChange) -> None:
         if change.kind is ChangeKind.DELETE:
@@ -236,7 +275,11 @@ class JobControl:
                 return detail.value
         return self._service.list_card(notice=notice)
 
-    def _apply(self, change: JobChange | JobEdit, *, source: str) -> Card:
+    def _apply(
+        self, change: JobChange | JobEdit | CommandRequest, *, source: str, chat_id: str
+    ) -> tuple[Card, Callable[[], None]]:
+        if isinstance(change, CommandRequest):
+            return self._start_command(change, source=source, chat_id=chat_id)
         applied = (
             self._service.apply_edit(change)
             if isinstance(change, JobEdit)
@@ -244,10 +287,29 @@ class JobControl:
         )
         self._log_applied(change, source=source, code=_code_of(applied))
         if isinstance(applied, Err):
-            return change_failed_card(change, message=applied.message)
-        return change_result_card(applied.value)
+            return change_failed_card(change, message=applied.message), _nothing
+        return change_result_card(applied.value), _nothing
 
-    def _cancelled(self, change: JobChange | JobEdit) -> Card:
+    def _start_command(
+        self, request: CommandRequest, *, source: str, chat_id: str
+    ) -> tuple[Card, Callable[[], None]]:
+        logger.info("bot.command_started source=%s cwd=%s", source, request.cwd)
+
+        def finish() -> None:
+            try:
+                outcome = self._run_command(request)
+            except Exception as error:
+                logger.exception("bot.command_crashed cwd=%s", request.cwd)
+                outcome = CommandOutcome(None, f"larkBot 执行命令时出错：{type(error).__name__}")
+            self._command_log.record(request, outcome)
+            logger.info("bot.command_finished cwd=%s exit_code=%s", request.cwd, outcome.exit_code)
+            self._channel.send(chat_id, command_result_card(request, outcome=outcome))
+
+        return command_started_card(request), lambda: self._spawn(finish)
+
+    def _cancelled(self, change: JobChange | JobEdit | CommandRequest) -> Card:
+        if isinstance(change, CommandRequest):
+            return closed_card(title=f"已取消{COMMAND_VERB}", reason=CANCELLED_REASON)
         found = self._service.job(change.job_id)
         name = found.value.name if isinstance(found, Ok) else change.job_id
         return closed_card(title=f"已取消{change.verb}：{name}", reason=CANCELLED_REASON)
@@ -267,9 +329,19 @@ class JobControl:
         )
 
 
+def _nothing() -> None:
+    return None
+
+
+def _detail(change: JobChange | JobEdit | CommandRequest) -> str:
+    return f"（`{change.job_id}`）" if isinstance(change, JobEdit) else ""
+
+
 def _reply_to(proposal: Proposal, text: str) -> Reply:
     if proposal.confirm_code is None:
-        answer = parse_confirmation(text, strict=proposal.change.kind is ChangeKind.DELETE)
+        change = proposal.change
+        deleting = isinstance(change, JobChange) and change.kind is ChangeKind.DELETE
+        answer = parse_confirmation(text, strict=deleting)
         return {Answer.CONFIRM: Reply.CONFIRM, Answer.CANCEL: Reply.CANCEL}.get(answer, Reply.OTHER)
     compact = "".join(unicodedata.normalize("NFKC", text).split()).strip(TRIMMED + QUOTES)
     typed = compact.removeprefix(CONFIRM_PREFIX).upper()

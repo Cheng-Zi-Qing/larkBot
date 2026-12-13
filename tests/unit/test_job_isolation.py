@@ -14,6 +14,7 @@ import bot
 import config
 import tools
 import web_tools
+from agent.unattended import UNATTENDED_READS
 from web_tools import require_public_url
 
 
@@ -91,3 +92,10 @@ def test_a_redirect_to_a_private_address_is_refused() -> None:
         handler.redirect_request(
             request, io.BytesIO(), 302, "Found", Message(), "file:///etc/passwd"
         )
+
+
+def test_unattended_jobs_never_get_local_files_or_commands() -> None:
+    local = {"local_list", "local_search", "local_read", "run_command", "get_command_results"}
+
+    assert local <= set(tools.TOOL_REGISTRY)
+    assert local.isdisjoint(UNATTENDED_READS)

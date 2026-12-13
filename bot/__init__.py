@@ -9,6 +9,7 @@ import memory  # noqa: F401
 import persona_tools  # noqa: F401
 import plan_tool  # noqa: F401
 import job_tools  # noqa: F401
+import local_tools  # noqa: F401
 from bot.app import main
 # isort: on
 

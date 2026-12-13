@@ -19,6 +19,8 @@ MODULES = (
     "docs_access/undo.py",
     "docs_access/collab.py",
     "docs_access/sheets.py",
+    "local_files/policy.py",
+    "local_files/redact.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0

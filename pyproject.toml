@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.17.0"
+version = "0.18.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -146,7 +146,7 @@ module = [
 ignore_errors = true
 
 [tool.importlinter]
-root_packages = ["jobs", "shared", "plans", "docs_access"]
+root_packages = ["jobs", "shared", "plans", "docs_access", "local_files"]
 include_external_packages = true
 
 [[tool.importlinter.contracts]]
@@ -174,6 +174,12 @@ layers = [
     "jobs.schedule",
     "jobs.model | jobs.change",
 ]
+
+[[tool.importlinter.contracts]]
+name = "local_files stays below the bot"
+type = "forbidden"
+source_modules = ["local_files"]
+forbidden_modules = ["bot", "agent", "tools", "jobs", "llm", "config", "local_tools"]
 
 [[tool.importlinter.contracts]]
 name = "jobs domain does not touch infrastructure"
@@ -278,6 +284,8 @@ source_paths = [
     "docs_access/undo.py",
     "docs_access/collab.py",
     "docs_access/sheets.py",
+    "local_files/policy.py",
+    "local_files/redact.py",
 ]
 pytest_add_cli_args_test_selection = [
     "tests/unit/jobs/",
@@ -287,5 +295,7 @@ pytest_add_cli_args_test_selection = [
     "tests/unit/docs_access/test_undo.py",
     "tests/unit/docs_access/test_collab.py",
     "tests/unit/docs_access/test_sheets.py",
+    "tests/unit/local_files/test_local_policy.py",
+    "tests/unit/local_files/test_local_redact.py",
 ]
-also_copy = ["jobs/", "shared/", "plans/", "docs_access/", "tests/", "config.py", "bot/", "pyproject.toml"]
+also_copy = ["jobs/", "shared/", "plans/", "docs_access/", "local_files/", "tests/", "config.py", "bot/", "pyproject.toml"]

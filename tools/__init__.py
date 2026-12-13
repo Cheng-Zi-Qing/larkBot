@@ -32,6 +32,7 @@ TOOL_AREAS = frozenset(
     {
         "core",
         "jobs",
+        "local",
         "web",
         "docs",
         "sheets",
