@@ -34,6 +34,15 @@ BAD_INPUT_REPLY = (
     "delete、pause、resume、run、modify 要给 list_jobs 里的 job_id，add 和 modify 要给 job_yaml"
 )
 EDIT_ACTIONS = frozenset(kind.value for kind in EditKind)
+SCRIPT_GUIDE = (
+    "提议写入或修改定时任务用的脚本，存到 data/scripts/<job_id>/<file_name>。"
+    "会给用户发确认卡片：新脚本显示全文，修改显示改了哪些行；用户点按钮或回复确认码后才写入，"
+    "写入不会运行。content 是脚本全文（不是差异）。脚本要自己能跑通：开头写 shebang，"
+    "失败时以非 0 退出码退出，把有用的信息打印出来。先用 local_read、local_search 了解项目，"
+    "再写脚本；改已有脚本前先用 get_script 看现在的内容。写入后再用 propose_job_change 新增任务。"
+)
+GET_SCRIPT_GUIDE = "查看某个定时任务在 data/scripts/<job_id>/ 下的脚本全文和完整路径。"
+BAD_SCRIPT_REPLY = "job_id、file_name、content 都要给，content 是脚本全文"
 
 
 def list_jobs(tool_input: dict[str, Any], context: dict[str, Any] | None = None) -> str:
@@ -70,6 +79,30 @@ def propose_job_change(tool_input: dict[str, Any], context: dict[str, Any] | Non
     if action not in ACTIONS or not job_id:
         return BAD_INPUT_REPLY
     return control.propose(_chat_id(context), JobChange(ChangeKind(action), job_id))
+
+
+def propose_script(tool_input: dict[str, Any], context: dict[str, Any] | None = None) -> str:
+    control = job_control.installed()
+    if control is None:
+        return DISABLED_REPLY
+    job_id, file_name, content = (
+        tool_input.get("job_id"),
+        tool_input.get("file_name"),
+        tool_input.get("content"),
+    )
+    if not (isinstance(job_id, str) and isinstance(file_name, str) and isinstance(content, str)):
+        return BAD_SCRIPT_REPLY
+    return control.propose_script(
+        _chat_id(context), job_id.strip(), file_name.strip(), content=content
+    )
+
+
+def get_script(tool_input: dict[str, Any]) -> str:
+    control = job_control.installed()
+    if control is None:
+        return DISABLED_REPLY
+    job_id = tool_input.get("job_id")
+    return control.script_text(job_id.strip() if isinstance(job_id, str) else "")
 
 
 def _chat_id(context: dict[str, Any] | None) -> str:
@@ -136,5 +169,45 @@ register(
             ["action"],
         ),
         python_func=propose_job_change,
+    )
+)
+
+register(
+    ToolDef(
+        name="propose_script",
+        area="jobs",
+        description=SCRIPT_GUIDE,
+        identity="",
+        category="read",
+        label="准备写入脚本",
+        claude_schema=_schema(
+            "propose_script",
+            SCRIPT_GUIDE,
+            {
+                "job_id": {"type": "string", "description": "Job id the script belongs to"},
+                "file_name": {"type": "string", "description": "File name such as run.sh"},
+                "content": {"type": "string", "description": "The whole script"},
+            },
+            ["job_id", "file_name", "content"],
+        ),
+        python_func=propose_script,
+    )
+)
+
+register(
+    ToolDef(
+        name="get_script",
+        area="jobs",
+        description=GET_SCRIPT_GUIDE,
+        identity="",
+        category="read",
+        label="查看任务脚本",
+        claude_schema=_schema(
+            "get_script",
+            GET_SCRIPT_GUIDE,
+            {"job_id": {"type": "string", "description": "Job id"}},
+            ["job_id"],
+        ),
+        python_func=get_script,
     )
 )

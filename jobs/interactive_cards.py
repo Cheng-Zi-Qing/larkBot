@@ -153,9 +153,13 @@ def change_confirm_card(change: JobChange, *, job: JobSpec, proposal_id: str) ->
     )
 
 
-def edit_confirm_card(preview: EditPreview, *, proposal_id: str, confirm_code: str) -> Card:
+def edit_confirm_card(
+    preview: EditPreview, *, proposal_id: str, confirm_code: str, notice: str = ""
+) -> Card:
     edit = preview.edit
     elements = [markdown_element(_job_headline(preview.job))]
+    if notice:
+        elements.append(markdown_element(f"**{notice}**"))
     if preview.previous is not None:
         elements.append(markdown_element(_field_changes(preview.previous, preview.job)))
     elements += [

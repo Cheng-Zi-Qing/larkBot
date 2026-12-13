@@ -10,7 +10,7 @@ from pathlib import Path
 from local_files.policy import LocalAccess
 from local_files.reader import checked_directory
 from shared import cancellation, group_process
-from shared.hidden_text import has_hidden_characters
+from shared.hidden_text import has_invisible_characters
 from shared.result import Err, Ok, Result
 
 SHELL = "/bin/zsh"
@@ -63,13 +63,13 @@ def _timeout_minutes(minutes: object) -> Result[int]:
 
 def _working_directory(access: LocalAccess, path_text: str) -> Result[Path]:
     cwd = checked_directory(access, path_text)
-    if isinstance(cwd, Ok) and (has_hidden_characters(str(cwd.value)) or "`" in str(cwd.value)):
+    if isinstance(cwd, Ok) and (has_invisible_characters(str(cwd.value)) or "`" in str(cwd.value)):
         return Err("local.bad_command", "执行目录的名字里有反引号或看不见的字符，换一个目录")
     return cwd
 
 
 def _command_problem(command: str) -> Err | None:
-    if has_hidden_characters(command):
+    if has_invisible_characters(command):
         return Err("local.hidden_characters", "命令里不能有看不见的控制字符或格式字符")
     if len(command) > MAX_COMMAND_CHARS:
         return Err("local.bad_command", f"命令不能超过 {MAX_COMMAND_CHARS} 个字符")

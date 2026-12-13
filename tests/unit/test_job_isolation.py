@@ -99,3 +99,8 @@ def test_unattended_jobs_never_get_local_files_or_commands() -> None:
 
     assert local <= set(tools.TOOL_REGISTRY)
     assert local.isdisjoint(UNATTENDED_READS)
+
+
+def test_unattended_jobs_never_get_script_tools() -> None:
+    assert {"propose_script", "get_script"} <= set(tools.TOOL_REGISTRY)
+    assert {"propose_script", "get_script"}.isdisjoint(UNATTENDED_READS)

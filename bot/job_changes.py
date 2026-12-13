@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from jobs.change import JobChange, JobEdit
+from jobs.script_spec import ScriptWrite
 from local_files.commands import CommandRequest
+
+type Proposed = JobChange | JobEdit | CommandRequest | ScriptWrite
 
 PROPOSAL_LIFETIME = timedelta(minutes=10)
 
@@ -15,7 +18,7 @@ PROPOSAL_LIFETIME = timedelta(minutes=10)
 class Proposal:
     proposal_id: str
     chat_id: str
-    change: JobChange | JobEdit | CommandRequest
+    change: Proposed
     expires_at: datetime
     confirm_code: str | None = None
 
@@ -37,7 +40,7 @@ class PendingJobChanges:
     def propose(
         self,
         chat_id: str,
-        change: JobChange | JobEdit | CommandRequest,
+        change: Proposed,
         *,
         confirm_code: str | None = None,
     ) -> Proposal:

@@ -9,6 +9,7 @@ from shared.result import Err, Ok, Result
 DEFAULT_JOBS_FILE = "./data/jobs.yaml"
 DEFAULT_DB_PATH = "./data/jobs.db"
 DEFAULT_LOG_DIR = "./data/job-logs"
+DEFAULT_SCRIPTS_DIR = "./data/scripts"
 DEFAULT_MAX_WORKERS = 4
 HEALTHCHECK_SCHEMES = ("http://", "https://")
 
@@ -21,6 +22,7 @@ class JobsSettings:
     log_dir: Path
     max_workers: int
     healthcheck_url: str | None = None
+    scripts_dir: Path = Path(DEFAULT_SCRIPTS_DIR)
 
 
 def load_settings(env: Mapping[str, str]) -> Result[JobsSettings]:
@@ -41,6 +43,7 @@ def load_settings(env: Mapping[str, str]) -> Result[JobsSettings]:
             log_dir=Path(env.get("JOBS_LOG_DIR", DEFAULT_LOG_DIR)),
             max_workers=workers.value,
             healthcheck_url=healthcheck_url.value,
+            scripts_dir=Path(env.get("JOBS_SCRIPTS_DIR", DEFAULT_SCRIPTS_DIR)),
         )
     )
 

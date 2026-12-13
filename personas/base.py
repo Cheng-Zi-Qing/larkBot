@@ -92,4 +92,8 @@ BASE_RULES = (
     "可以用 local_list、local_search、local_read 看用户这台 Mac 上的文件（密钥和凭据读不到）。"
     "run_command 只是提议一条命令：会发确认卡片，用户确认后系统才执行，结果用卡片发给用户，"
     "之后用 get_command_results 看输出。不要为了查信息跑命令；不要说命令已经执行。"
+    "\n\n[脚本任务] "
+    "用户要一个定时跑的脚本时：先用本机工具了解项目；用 propose_script 写脚本（用户确认后才写入）；"
+    "需要时用 run_command 先试一下；再用 propose_job_change 新增任务，command 写解释器加脚本的"
+    "完整路径。新增后系统会自动试跑一次，结果用卡片发给用户。改脚本前先用 get_script 看现在的内容。"
 )

@@ -5,6 +5,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from enum import StrEnum
+from pathlib import Path
 from typing import Any, Protocol
 
 from bot.card_actions import CardAction
@@ -14,7 +15,8 @@ from bot.command_cards import (
     command_started_card,
 )
 from bot.command_runs import CommandLog
-from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges, Proposal
+from bot.job_changes import PROPOSAL_LIFETIME, PendingJobChanges, Proposal, Proposed
+from bot.script_cards import script_confirm_card, script_failed_card, script_written_card
 from jobs.cards import escape_markdown
 from jobs.change import (
     EDIT_VERBS,
@@ -36,8 +38,12 @@ from jobs.interactive_cards import (
     closed_card,
     edit_confirm_card,
 )
+from jobs.script_spec import ScriptWrite, plan_script_write, uses_script
+from jobs.scripts import MAX_SHOWN_SCRIPTS, ScriptStore
 from jobs.service import JobsService
+from jobs.spec import JobSpec
 from local_files.commands import COMMAND_VERB, CommandOutcome, CommandRequest
+from local_files.redact import redact
 from shared.confirmation import TRIMMED, Answer, parse_confirmation
 from shared.result import Err, Ok
 
@@ -57,6 +63,9 @@ NEEDS_CODE_REASON = (
 QUOTES = "「」『』“”\u2018\u2019\"'"
 TYPED_CODE = re.compile(r"[A-Z0-9]{0,6}")
 COMMAND_RESULTS_SHOWN = 3
+TRIAL_RUN_TITLE = "新任务开始试跑"
+TRIAL_RUN_NOTICE = "确认新增后会立即试跑一次，不等计划时间。"
+TRIAL_RUN_STARTED = "已开始试跑一次，跑完会把结果用卡片发给你"
 DECISIONS = frozenset(decision.value for decision in Decision)
 CHANGES = frozenset(kind.value for kind in ChangeKind)
 
@@ -89,6 +98,7 @@ class JobControl:
         command_log: CommandLog,
         run_command: Callable[[CommandRequest], CommandOutcome],
         spawn: Callable[[Callable[[], None]], None],
+        scripts: ScriptStore,
     ) -> None:
         self._service = service
         self._pending = pending
@@ -99,6 +109,7 @@ class JobControl:
         self._command_log = command_log
         self._run_command = run_command
         self._spawn = spawn
+        self._scripts = scripts
 
     def show_jobs(self, chat_id: str) -> str:
         text = self._service.list_text()
@@ -158,7 +169,12 @@ class JobControl:
             proposal.proposal_id,
         )
         name = preview.value.job.name
-        card = edit_confirm_card(preview.value, proposal_id=proposal.proposal_id, confirm_code=code)
+        card = edit_confirm_card(
+            preview.value,
+            proposal_id=proposal.proposal_id,
+            confirm_code=code,
+            notice=TRIAL_RUN_NOTICE if self._will_trial_run(edit, preview.value.job) else "",
+        )
         if self._channel.send(chat_id, card):
             return (
                 f"已给用户发了{edit.verb}「{name}」的确认卡片，上面有完整配置。"
@@ -187,6 +203,51 @@ class JobControl:
             )
         self._pending.discard(chat_id)
         return "确认卡片没发出去，命令没有提议，也没有执行。请告诉用户卡片发送失败，稍后再说一遍。"
+
+    def propose_script(self, chat_id: str, job_id: str, file_name: str, *, content: str) -> str:
+        previous = self._scripts.read(job_id, file_name)
+        if isinstance(previous, Err):
+            return f"没法写脚本：{previous.message}"
+        planned = plan_script_write(job_id, file_name, content, previous=previous.value)
+        if isinstance(planned, Err):
+            return f"没法写脚本：{planned.message}。改好再提议一次。"
+        write = planned.value
+        path = self._scripts.path(job_id, file_name)
+        code = self._new_confirm_code()
+        proposal = self._pending.propose(chat_id, write, confirm_code=code)
+        logger.info(
+            "bot.script_proposed chat_id=%s job_id=%s file=%s proposal_id=%s",
+            chat_id,
+            job_id,
+            file_name,
+            proposal.proposal_id,
+        )
+        card = script_confirm_card(
+            write, path=path, proposal_id=proposal.proposal_id, confirm_code=code
+        )
+        if self._channel.send(chat_id, card):
+            return (
+                f"已把{write.verb}的确认卡片发给用户。确认后脚本会写到 {path}，现在还没有写入。"
+                f"要定时跑它，再用 propose_job_change 新增任务（id 用 {job_id}，"
+                f'command 写解释器加这个完整路径，比如 ["/bin/zsh", "{path}"]，'
+                "cwd 写脚本要在哪个目录跑）；新增后系统会自动试跑一次。"
+            )
+        self._pending.discard(chat_id)
+        return f"确认卡片没发出去，{write.verb}没有提议，也没有写入。请告诉用户卡片发送失败。"
+
+    def script_text(self, job_id: str) -> str:
+        names = self._scripts.names(job_id)
+        if not names:
+            return f"{job_id} 还没有脚本（脚本放在 {self._scripts.directory(job_id)}）"
+        shown = [self._script_block(job_id, name) for name in names[:MAX_SHOWN_SCRIPTS]]
+        return redact("\n\n".join(shown))
+
+    def _script_block(self, job_id: str, file_name: str) -> str:
+        found = self._scripts.read(job_id, file_name)
+        if isinstance(found, Err):
+            return f"{self._scripts.path(job_id, file_name)}\n（读不了：{found.message}）"
+        content = found.value or ""
+        return f"{self._scripts.path(job_id, file_name)}\n{content}"
 
     def command_results(self) -> str:
         return self._command_log.text(limit=COMMAND_RESULTS_SHOWN)
@@ -276,10 +337,12 @@ class JobControl:
         return self._service.list_card(notice=notice)
 
     def _apply(
-        self, change: JobChange | JobEdit | CommandRequest, *, source: str, chat_id: str
+        self, change: Proposed, *, source: str, chat_id: str
     ) -> tuple[Card, Callable[[], None]]:
         if isinstance(change, CommandRequest):
             return self._start_command(change, source=source, chat_id=chat_id)
+        if isinstance(change, ScriptWrite):
+            return self._write_script(change, source=source), _nothing
         applied = (
             self._service.apply_edit(change)
             if isinstance(change, JobEdit)
@@ -288,7 +351,47 @@ class JobControl:
         self._log_applied(change, source=source, code=_code_of(applied))
         if isinstance(applied, Err):
             return change_failed_card(change, message=applied.message), _nothing
-        return change_result_card(applied.value), _nothing
+        return change_result_card(applied.value), self._trial_run_after(change, chat_id=chat_id)
+
+    def _write_script(self, write: ScriptWrite, *, source: str) -> Card:
+        written = self._scripts.write(write)
+        logger.info(
+            "bot.script_written source=%s job_id=%s file=%s code=%s",
+            source,
+            write.job_id,
+            write.file_name,
+            _code_of(written),
+        )
+        if isinstance(written, Err):
+            return script_failed_card(write, message=written.message)
+        return script_written_card(write, path=written.value)
+
+    def _will_trial_run(self, edit: JobEdit, job: JobSpec) -> bool:
+        if edit.kind is not EditKind.ADD or not job.enabled:
+            return False
+        if not uses_script(job, self._scripts.directory(job.id)):
+            return False
+        script = self._scripts.read(job.id, Path((job.command or ("", ""))[1]).name)
+        return isinstance(script, Ok) and script.value is not None
+
+    def _trial_run_after(self, change: JobChange | JobEdit, *, chat_id: str) -> Callable[[], None]:
+        if not isinstance(change, JobEdit):
+            return _nothing
+        found = self._service.job(change.job_id)
+        if isinstance(found, Err) or not self._will_trial_run(change, found.value):
+            return _nothing
+
+        def trial_run() -> None:
+            started = self._service.run_now(change.job_id)
+            logger.info("bot.trial_run job_id=%s code=%s", change.job_id, _code_of(started))
+            reason = (
+                f"{TRIAL_RUN_STARTED}（{started.value}）"
+                if isinstance(started, Ok)
+                else f"没能试跑：{started.message}"
+            )
+            self._channel.send(chat_id, closed_card(title=TRIAL_RUN_TITLE, reason=reason))
+
+        return trial_run
 
     def _start_command(
         self, request: CommandRequest, *, source: str, chat_id: str
@@ -307,9 +410,12 @@ class JobControl:
 
         return command_started_card(request), lambda: self._spawn(finish)
 
-    def _cancelled(self, change: JobChange | JobEdit | CommandRequest) -> Card:
+    def _cancelled(self, change: Proposed) -> Card:
         if isinstance(change, CommandRequest):
             return closed_card(title=f"已取消{COMMAND_VERB}", reason=CANCELLED_REASON)
+        if isinstance(change, ScriptWrite):
+            title = f"已取消{change.verb}：{change.file_name}"
+            return closed_card(title=title, reason=CANCELLED_REASON)
         found = self._service.job(change.job_id)
         name = found.value.name if isinstance(found, Ok) else change.job_id
         return closed_card(title=f"已取消{change.verb}：{name}", reason=CANCELLED_REASON)
@@ -333,7 +439,9 @@ def _nothing() -> None:
     return None
 
 
-def _detail(change: JobChange | JobEdit | CommandRequest) -> str:
+def _detail(change: Proposed) -> str:
+    if isinstance(change, ScriptWrite):
+        return f"（`{change.job_id}/{change.file_name}`）"
     return f"（`{change.job_id}`）" if isinstance(change, JobEdit) else ""
 
 
