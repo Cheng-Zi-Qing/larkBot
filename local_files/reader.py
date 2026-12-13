@@ -8,6 +8,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 from local_files.policy import LocalAccess, name_key
+from shared.hidden_text import has_invisible_characters
 from shared.result import Err, Ok, Result
 
 MAX_LISTED = 200
@@ -16,6 +17,7 @@ MAX_SEARCH_ENTRIES = 20_000
 MAX_SEARCH_TOTAL_BYTES = 50 * 1024 * 1024
 MAX_SEARCHED_BYTES = 512 * 1024
 MAX_READ_BYTES = 2 * 1024 * 1024
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_READ_LINES = 1000
 DEFAULT_READ_LINES = 400
 MAX_READ_CHARS = 30_000
@@ -24,7 +26,7 @@ BINARY_PROBE_BYTES = 8192
 READ_CHUNK_BYTES = 65_536
 PATH_BUFFER_BYTES = 1024
 OPEN_FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC
-PRIVATE_KEY_MARK = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+PRIVATE_KEY_MARK = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY( BLOCK)?-----")
 SKIPPED_DIRS = frozenset(
     {"node_modules", ".venv", "venv", "__pycache__", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
 )
@@ -117,6 +119,38 @@ def read_file(
     last = first + len(shown) - 1
     header = f"{path}（第 {first} 到 {last} 行，共 {len(lines)} 行）"
     return Ok(f"{header}\n{body[:MAX_READ_CHARS]}")
+
+
+def check_upload(access: LocalAccess, path_text: str) -> Result[Path]:
+    text = path_text
+    if text != text.strip() or has_invisible_characters(text) or "\t" in text or "\n" in text:
+        return Err("local.hidden_characters", "要上传的文件路径前后有空白或看不见的字符")
+    if not text.startswith("/"):
+        return Err("local.not_absolute", f"要上传的文件得写完整路径（以 / 开头），现在是「{text}」")
+    found = resolve(access, text)
+    if isinstance(found, Err):
+        return found
+    opened = _open_checked(access, found.value)
+    if isinstance(opened, Err):
+        return opened
+    fd, real = opened.value
+    try:
+        return _uploadable(fd, real)
+    finally:
+        os.close(fd)
+
+
+def _uploadable(fd: int, path: Path) -> Result[Path]:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        return Err("local.not_a_file", f"{path} 不是普通文件")
+    if info.st_nlink > 1:
+        return Err("local.denied", f"{path} 有多个硬链接，可能就是某个密钥文件，不能上传")
+    if info.st_size > MAX_UPLOAD_BYTES:
+        return Err("local.too_large", f"{path} 太大，不能上传")
+    if PRIVATE_KEY_MARK.search(_read_up_to(fd, MAX_UPLOAD_BYTES)):
+        return Err("local.denied", f"{path} 里有私钥，不能上传")
+    return Ok(path)
 
 
 def _open_checked(access: LocalAccess, path: Path) -> Result[tuple[int, Path]]:

@@ -4,6 +4,7 @@ import importlib
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import config
@@ -18,12 +19,15 @@ from agent.approvals import call_signature
 from agent.executor import ExecResult, execute_round
 from agent.gate import (
     SUBMIT_PLAN,
+    UPLOAD_TOOLS,
     RoundType,
     ToolCallLike,
     ToolResultBlock,
+    approval_operation,
     build_limited_tool_results,
     build_plan_first_block_results,
     build_unloaded_tool_results,
+    build_upload_refusals,
     classify_round,
     describe_tool_action,
     needs_approval,
@@ -32,8 +36,9 @@ from agent.planner import PlanState
 from agent.tool_limits import ToolLimit
 from agent.tool_limits import installed as installed_limits
 from hooks import HookContext
+from local_files.policy import LocalAccess
 from shared import cancellation
-from tools import AUDIT_TOOLS, get_tool_definitions
+from tools import get_tool_definitions
 
 hist = importlib.import_module("agent.history")
 
@@ -255,8 +260,10 @@ def _rounds_exceeded(state: RunState) -> str:
 def _dispatch(
     state: RunState, tool_calls: Sequence[ToolCallLike], *, setup: RoundSetup, round_index: int
 ) -> str | None:
-    refused = _refused_by_limit(tool_calls, setup.limit) or build_unloaded_tool_results(
-        tool_calls, setup.loaded
+    refused = (
+        _refused_by_limit(tool_calls, setup.limit)
+        or build_unloaded_tool_results(tool_calls, setup.loaded)
+        or build_upload_refusals(tool_calls, local_access())
     )
     if refused:
         _append_tool_results(state, refused)
@@ -351,7 +358,15 @@ def _handle_hitl_pause(state: RunState, tool_calls: Sequence[ToolCallLike]) -> s
 
 
 def _held_description(call: ToolCallLike) -> str:
-    return describe_tool_action(call.name, call.input, AUDIT_TOOLS[call.name])
+    return describe_tool_action(call.name, call.input, approval_operation(call.name) or "")
+
+
+def local_access() -> LocalAccess:
+    return LocalAccess(
+        home=Path.home().resolve(),
+        roots=config.LOCAL_READ_ROOTS,
+        private_paths=config.LOCAL_PRIVATE_PATHS,
+    )
 
 
 def _pending_actions_text(descriptions: list[str]) -> str:
@@ -384,7 +399,7 @@ def _execute(state: RunState, tool_calls: Sequence[ToolCallLike], *, round_index
 
 def _run_tools(state: RunState, tool_calls: Sequence[ToolCallLike]) -> ExecResult:
     turn, plan = state.turn, state.plan_state
-    return execute_round(
+    result = execute_round(
         turn.request_id,
         turn.chat_id,
         turn.sender_id,
@@ -396,6 +411,10 @@ def _run_tools(state: RunState, tool_calls: Sequence[ToolCallLike]) -> ExecResul
         plan.total_steps,
         plan.steps,
     )
+    for call in tool_calls:
+        if call.name in UPLOAD_TOOLS:
+            state.approved_calls.discard(call_signature(call.name, call.input))
+    return result
 
 
 def _say(state: RunState, text: str) -> None:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -10,10 +11,12 @@ from agent.gate import (
     RoundType,
     build_plan_first_block_results,
     build_unloaded_tool_results,
+    build_upload_refusals,
     classify_round,
     describe_tool_action,
 )
 from agent.planner import PlanState
+from local_files.policy import LocalAccess
 
 assert callable(bot.main)
 
@@ -161,3 +164,81 @@ def test_a_field_cannot_forge_extra_lines_in_the_approval() -> None:
         "创建 — 发送邮件（只存草稿；收件人 me@corp.com （以下为草稿，不会发送）；"
         "主题「」；正文 3 字：a b）"
     )
+
+
+def test_inserting_a_local_file_waits_for_the_owner() -> None:
+    upload = call("doc_insert_media", {"doc": "D1", "file": "/Users/me/chart.png"})
+
+    assert classify_round([upload], confirmed_plan(), set()) is RoundType.HITL_PAUSE
+    assert describe_tool_action(upload.name, upload.input, "update") == (
+        "修改 — 插入媒体（文档 D1；本机文件 /Users/me/chart.png）"
+    )
+
+
+def test_an_upload_from_a_forbidden_path_refuses_the_round(tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_rsa").write_text("PRIVATE\n", encoding="utf-8")
+    (home / "chart.png").write_bytes(b"png")
+    access = LocalAccess(home=home, roots=(home,), private_paths=())
+    calls = [
+        call("read_doc", {"doc": "D1"}, "t1"),
+        call("doc_insert_media", {"doc": "D1", "file": str(home / ".ssh" / "id_rsa")}, "t2"),
+    ]
+
+    refused = build_upload_refusals(calls, access)
+
+    assert refused is not None
+    assert [block["tool_use_id"] for block in refused] == ["t1", "t2"]
+    assert all(block["is_error"] for block in refused)
+    assert "可能有密钥或登录凭据" in refused[0]["content"]
+    assert "这一轮的工具都没有执行" in refused[0]["content"]
+    fine = [call("doc_insert_media", {"doc": "D1", "file": str(home / "chart.png")})]
+    assert build_upload_refusals(fine, access) is None
+    assert build_upload_refusals([call("read_doc")], access) is None
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        (
+            "drive_upload",
+            {"file": "/Users/me/a.pdf", "folder_token": "fld1", "name": "周报.pdf"},
+            "创建 — 上传文件（文件夹 fld1；名字 周报.pdf；本机文件 /Users/me/a.pdf）",
+        ),
+        (
+            "drive_import",
+            {"file": "/Users/me/a.md", "name": "笔记"},
+            "创建 — 导入文档（名字 笔记；本机文件 /Users/me/a.md）",
+        ),
+        (
+            "record_upload_attachment",
+            {
+                "base_token": "bas1",
+                "table_id": "tbl1",
+                "record_id": "rec1",
+                "field_id": "附件",
+                "file": "/Users/me/a.png",
+            },
+            "创建 — 上传附件（多维表格 bas1；表 tbl1；记录 rec1；本机文件 /Users/me/a.png）",
+        ),
+    ],
+)
+def test_every_upload_shows_its_target_and_local_file(
+    name: str, arguments: dict[str, Any], expected: str
+) -> None:
+    upload = call(name, arguments)
+
+    assert classify_round([upload], confirmed_plan(), set()) is RoundType.HITL_PAUSE
+    assert describe_tool_action(name, arguments, "create") == expected
+
+
+@pytest.mark.parametrize("name", ["drive_upload", "drive_import", "record_upload_attachment"])
+def test_every_upload_checks_its_local_path(name: str, tmp_path: Path) -> None:
+    home = tmp_path.resolve()
+    access = LocalAccess(home=home, roots=(home,), private_paths=())
+
+    refused = build_upload_refusals([call(name, {"file": ".env"})], access)
+
+    assert refused is not None
+    assert "要上传的文件得写完整路径" in refused[0]["content"]
