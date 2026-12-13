@@ -341,7 +341,7 @@ def test_a_cancelled_run_replies_nothing() -> None:
 @pytest.fixture
 def discussing() -> Iterator[ChatToolLimits]:
     limits = ChatToolLimits(clock=lambda: T0)
-    limits.impose(CHAT, DISCUSSION_TOOLS, purpose=DISCUSSION_PURPOSE)
+    limits.impose(CHAT, DISCUSSION_TOOLS, purpose=DISCUSSION_PURPOSE, job_id="j-sync")
     tool_limits.install(limits)
     yield limits
     tool_limits.install(None)
@@ -438,3 +438,42 @@ def test_an_upload_waits_for_the_owner_and_runs_once(uploads: Path) -> None:
 
     assert [call.args[1] for call in again.execute_tool.call_args_list] == ["doc_insert_media"]
     assert again.reply.startswith("⚠️ 即将执行: 修改 — 插入媒体")
+
+
+def test_a_discussion_cannot_change_another_job(discussing: ChatToolLimits) -> None:
+    other = {"action": "modify", "job_id": "j-other", "job_yaml": "x"}
+    client = ScriptedClient(tools_round(("propose_job_change", other)), answer("改不了"))
+
+    run = run_rounds(client)
+
+    run.execute_tool.assert_not_called()
+    assert "只能改正在讨论的任务 j-sync" in client.results[0][0]["content"]
+    assert "这次只讨论任务 j-sync" in client.systems[0]
+
+
+def test_a_discussion_keeps_nothing_in_the_session_store(discussing: ChatToolLimits) -> None:
+    client = ScriptedClient(tools_round(("local_read", {"path": "~/x"})), answer("读到了"))
+
+    run = run_rounds(client)
+
+    assert run.reply == "读到了"
+    run.memory.persist_message.assert_not_called()
+
+
+@pytest.mark.parametrize(("limited", "saved"), [(True, 0), (False, 2)])
+def test_only_turns_outside_a_discussion_reach_the_session_store(
+    discussing: ChatToolLimits, limited: bool, saved: int
+) -> None:
+    if not limited:
+        discussing.lift(CHAT)
+    with (
+        patch("agent.loop.llm.get_client", return_value=ScriptedClient(answer("好"))),
+        patch("agent.loop.memory") as memory,
+        patch("agent.loop.hist") as hist,
+        patch("agent.loop.logger"),
+    ):
+        hist.load_or_restore.return_value = []
+        reply = loop.run("req", CHAT, "这个任务怎么修", sender_id="ou_owner")
+
+    assert reply == "好"
+    assert memory.persist_message.call_count == saved

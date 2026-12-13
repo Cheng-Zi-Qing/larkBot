@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.21.1"
+version = "0.22.0"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [

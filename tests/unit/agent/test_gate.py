@@ -9,6 +9,7 @@ import pytest
 import bot
 from agent.gate import (
     RoundType,
+    build_off_job_results,
     build_plan_first_block_results,
     build_unloaded_tool_results,
     build_upload_refusals,
@@ -242,3 +243,43 @@ def test_every_upload_checks_its_local_path(name: str, tmp_path: Path) -> None:
 
     assert refused is not None
     assert "要上传的文件得写完整路径" in refused[0]["content"]
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("propose_job_change", {"action": "modify", "job_id": "j-sync", "job_yaml": "x"}),
+        ("propose_job_change", {"action": "run", "job_id": "j-sync"}),
+        ("propose_script", {"job_id": "j-sync", "file_name": "run.sh", "content": "x"}),
+        ("local_read", {"path": "~/a.txt"}),
+    ],
+)
+def test_a_discussion_may_change_its_own_job(name: str, arguments: dict[str, Any]) -> None:
+    assert (
+        build_off_job_results([call(name, arguments)], job_id="j-sync", purpose="讨论修复") is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments"),
+    [
+        ("propose_job_change", {"action": "modify", "job_id": "j-other", "job_yaml": "x"}),
+        ("propose_job_change", {"action": "add", "job_yaml": "x"}),
+        ("propose_job_change", {"action": "delete", "job_id": "j-sync"}),
+        ("propose_job_change", {"action": "pause", "job_id": "j-sync"}),
+        ("propose_script", {"job_id": "j-other", "file_name": "run.sh", "content": "x"}),
+        ("propose_script", {"file_name": "run.sh", "content": "x"}),
+    ],
+)
+def test_a_discussion_cannot_touch_other_jobs(name: str, arguments: dict[str, Any]) -> None:
+    calls = [call("local_read", {"path": "~/a"}, "t1"), call(name, arguments, "t2")]
+
+    refused = build_off_job_results(calls, job_id="j-sync", purpose="讨论修复")
+
+    assert refused is not None
+    assert [block["tool_use_id"] for block in refused] == ["t1", "t2"]
+    assert refused[0]["content"] == (
+        "[系统拦截] 讨论修复期间只能改正在讨论的任务 j-sync："
+        "改它的配置（modify）、立即运行它（run）、改它的脚本。"
+        f"{name} 没有执行，这一轮的工具都没有执行。要动别的任务，请用户先说「结束讨论」。"
+    )

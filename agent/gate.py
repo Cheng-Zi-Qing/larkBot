@@ -19,6 +19,10 @@ type ToolResultBlock = dict[str, Any]
 PLAN_FREE_ROUNDS = 2
 TARGET_CHARS = 50
 PREVIEW_CHARS = 30
+JOB_SCOPED_ACTIONS: Mapping[str, frozenset[str] | None] = {
+    "propose_job_change": frozenset({"modify", "run"}),
+    "propose_script": None,
+}
 UPLOAD_TOOLS: Mapping[str, str] = {
     "doc_insert_media": "update",
     "drive_upload": "create",
@@ -129,6 +133,29 @@ def build_limited_tool_results(
         "不要换别的工具绕过；告诉用户：要用这些工具，先说「结束讨论」。"
     )
     return refused_results(tool_calls, refusal)
+
+
+def build_off_job_results(
+    tool_calls: Sequence[ToolCallLike], *, job_id: str, purpose: str
+) -> list[ToolResultBlock] | None:
+    off_job = [call.name for call in tool_calls if _touches_another_job(call, job_id)]
+    if not off_job:
+        return None
+    refusal = (
+        f"[系统拦截] {purpose}期间只能改正在讨论的任务 {job_id}："
+        "改它的配置（modify）、立即运行它（run）、改它的脚本。"
+        f"{'、'.join(dict.fromkeys(off_job))} 没有执行，这一轮的工具都没有执行。"
+        "要动别的任务，请用户先说「结束讨论」。"
+    )
+    return refused_results(tool_calls, refusal)
+
+
+def _touches_another_job(call: ToolCallLike, job_id: str) -> bool:
+    if call.name not in JOB_SCOPED_ACTIONS:
+        return False
+    actions = JOB_SCOPED_ACTIONS[call.name]
+    action_allowed = actions is None or _raw_text(call.input, "action") in actions
+    return not action_allowed or _raw_text(call.input, "job_id") != job_id
 
 
 def build_plan_first_block_results(tool_calls: Sequence[ToolCallLike]) -> list[ToolResultBlock]:

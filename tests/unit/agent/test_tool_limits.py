@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import stat
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -89,3 +92,54 @@ def test_a_limit_lives_while_turns_come_within_the_idle_window(gaps: list[int]) 
         assert closed is (alive and timedelta(seconds=gap) >= LIMIT_IDLE)
         alive = alive and not closed
         assert (limits.for_turn("c1") is not None) is alive
+
+
+def test_a_limit_remembers_the_job_under_discussion() -> None:
+    limits = ChatToolLimits(clock=Clock())
+
+    limits.impose("c1", TOOLS, purpose="讨论修复", job_id="j-sync")
+
+    limit = limits.for_turn("c1")
+    assert limit is not None
+    assert limit.job_id == "j-sync"
+
+
+def test_limits_survive_a_restart(tmp_path: Path) -> None:
+    clock = Clock()
+    path = tmp_path / "data" / "tool_limits.json"
+    ChatToolLimits(clock=clock, path=path).impose("c1", TOOLS, purpose="讨论修复", job_id="j1")
+
+    reloaded = ChatToolLimits(clock=clock, path=path)
+
+    limit = reloaded.for_turn("c1")
+    assert limit is not None
+    assert (limit.tools, limit.purpose, limit.job_id) == (TOOLS, "讨论修复", "j1")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    clock.now = T0 + 3 * LIMIT_IDLE
+    assert ChatToolLimits(clock=clock, path=path).close_if_idle("c1") is True
+    assert ChatToolLimits(clock=clock, path=path).for_turn("c1") is None
+
+
+def test_lifting_is_saved(tmp_path: Path) -> None:
+    path = tmp_path / "tool_limits.json"
+    limits = ChatToolLimits(clock=Clock(), path=path)
+    limits.impose("c1", TOOLS, purpose="讨论修复")
+    limits.impose("c2", TOOLS, purpose="讨论修复")
+
+    limits.lift("c1")
+
+    reloaded = ChatToolLimits(clock=Clock(), path=path)
+    assert reloaded.for_turn("c1") is None
+    assert reloaded.for_turn("c2") is not None
+
+
+def test_an_unreadable_file_keeps_every_chat_unlimited_and_is_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "tool_limits.json"
+    path.write_text("{not json", encoding="utf-8")
+
+    limits = ChatToolLimits(clock=Clock(), path=path)
+
+    assert limits.for_turn("c1") is None
+    assert "agent.tool_limits_unreadable" in caplog.text

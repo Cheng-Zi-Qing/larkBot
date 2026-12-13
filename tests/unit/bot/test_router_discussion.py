@@ -47,7 +47,7 @@ def test_a_discussion_runs_as_a_fresh_owner_turn_with_narrowed_tools(
     limits: ChatToolLimits,
 ) -> None:
     with patch.object(router, "_run_task") as run:
-        router.start_discussion(CHAT, "我们来讨论怎么修")
+        router.start_discussion(CHAT, "我们来讨论怎么修", job_id="j-sync")
 
     [(request_id, chat_id, sender_id)] = [call.args for call in run.call_args_list]
     assert request_id.startswith("req_")
@@ -67,7 +67,7 @@ def test_a_discussion_runs_as_a_fresh_owner_turn_with_narrowed_tools(
 def test_without_limits_no_discussion_starts() -> None:
     reply = MagicMock()
     with patch.object(router, "_run_task") as run, patch.object(router, "send_reply", reply):
-        router.start_discussion(CHAT, "我们来讨论怎么修")
+        router.start_discussion(CHAT, "我们来讨论怎么修", job_id="j-sync")
 
     run.assert_not_called()
     reply.assert_called_once_with(CHAT, router.DISCUSSION_UNGUARDED_REPLY)
@@ -179,3 +179,12 @@ def test_a_lapsed_discussion_without_a_plan_lets_the_message_through(clock: Cloc
     assert run.call_args.kwargs["clear_history"] is True
     assert CHAT not in agent.history
     assert limits.for_turn(CHAT) is None
+
+
+def test_a_discussion_is_tied_to_its_job(limits: ChatToolLimits) -> None:
+    with patch.object(router, "_run_task"):
+        router.start_discussion(CHAT, "我们来讨论怎么修", job_id="j-sync")
+
+    limit = limits.for_turn(CHAT)
+    assert limit is not None
+    assert limit.job_id == "j-sync"

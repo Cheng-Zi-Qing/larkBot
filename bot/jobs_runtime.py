@@ -47,6 +47,8 @@ COMMAND_THREAD = "local-command"
 DIAGNOSIS_THREAD = "diagnosis"
 
 
+TOOL_LIMITS_FILE = "tool_limits.json"
+
 logger = logging.getLogger(__name__)
 
 
@@ -143,7 +145,12 @@ def start_jobs_runtime(env: Mapping[str, str], *, notifier: Notifier | None = No
         running.service, loaded.value, scripts=scripts, diagnoses=diagnosis.log.find
     )
     job_control.install(control)
-    tool_limits.install(ChatToolLimits(clock=wiring.SystemClock().now))
+    tool_limits.install(
+        ChatToolLimits(
+            clock=wiring.SystemClock().now,
+            path=loaded.value.db_path.resolve().parent / TOOL_LIMITS_FILE,
+        )
+    )
     plan_writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix=PLAN_WRITER_THREAD)
     journal = build_plan_journal(
         loaded.value, plan_writer=plan_writer, plan_doc_setting=env.get(PLAN_DOC_SETTING, "")

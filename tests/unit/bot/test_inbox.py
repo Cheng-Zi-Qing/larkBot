@@ -7,9 +7,10 @@ from typing import Any
 import pytest
 
 import bot.router
+from agent.planner import PlanState, clear_persisted_plan
 from bot import inbox, job_control, transport
 from jobs.change import ChangeKind, EditKind, JobChange
-from tests.unit.bot.test_job_control import CHAT, OWNER, Rig, rig  # noqa: F401
+from tests.unit.bot.test_job_control import CHAT, CODE, OWNER, Rig, rig  # noqa: F401
 from tests.unit.jobs.test_interactive_cards import header_of
 
 
@@ -163,3 +164,44 @@ def test_a_plain_confirm_for_an_edit_stays_with_the_proposal(
     assert routed == []
     assert rig.pending.current(CHAT) is not None
     assert [job.id for job in rig.harness.source.current().jobs] == ["a", "b"]
+
+
+@pytest.fixture
+def plan_waiting() -> Iterator[None]:
+    plan = PlanState(steps=["修改脚本"], total_steps=1, confirmed=False)
+    plan.persist(CHAT)
+    yield
+    clear_persisted_plan(CHAT)
+
+
+@pytest.mark.usefixtures("plan_waiting")
+def test_a_plain_answer_goes_to_the_waiting_plan_not_the_job_card(
+    rig: Rig,  # noqa: F811
+    routed: list[dict[str, Any]],
+) -> None:
+    rig.control.propose(CHAT, JobChange(ChangeKind.RUN, "b"))
+    event = message("执行", message_id="m-plan-answer")
+
+    inbox.handle_event(event)
+
+    assert routed == [event]
+    assert rig.harness.runner.calls == []
+    assert rig.pending.current(CHAT) is not None
+
+
+@pytest.mark.usefixtures("plan_waiting")
+def test_a_coded_answer_still_reaches_the_job_card(
+    rig: Rig,  # noqa: F811
+    routed: list[dict[str, Any]],
+) -> None:
+    rig.control.propose_edit(
+        CHAT,
+        EditKind.ADD,
+        'id: brief\nname: 早报\ntype: agent\nschedule: "0 8 * * *"\nprompt: x\n',
+        job_id="",
+    )
+
+    inbox.handle_event(message(f"确认 {CODE}", message_id="m-coded"))
+
+    assert routed == []
+    assert [job.id for job in rig.harness.source.current().jobs] == ["a", "b", "brief"]

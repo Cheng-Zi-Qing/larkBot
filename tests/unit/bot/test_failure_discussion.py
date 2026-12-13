@@ -137,3 +137,11 @@ def test_the_rerun_follows_the_card_not_later_history(rig: Rig) -> None:  # noqa
 
     rig.harness.run_deferred()
     assert rig.harness.runner.calls == []
+
+
+def test_a_discussion_is_started_for_the_failed_job(rig: Rig) -> None:  # noqa: F811
+    run_id = fail_once(rig, "a")
+
+    rig.control.handle_action(click(discuss_value("a", run_id)))
+
+    assert rig.discussed_jobs == ["a"]

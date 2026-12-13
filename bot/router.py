@@ -164,13 +164,13 @@ def handle_message(event: dict[str, Any]) -> None:
         _route(incoming)
 
 
-def start_discussion(chat_id: str, content: str) -> None:
+def start_discussion(chat_id: str, content: str, *, job_id: str) -> None:
     limits = tool_limits.installed()
     if limits is None:
         logger.error("bot.discussion_unguarded chat_id=%s", chat_id)
         send_reply(chat_id, DISCUSSION_UNGUARDED_REPLY)
         return
-    limits.impose(chat_id, DISCUSSION_TOOLS, purpose=DISCUSSION_PURPOSE)
+    limits.impose(chat_id, DISCUSSION_TOOLS, purpose=DISCUSSION_PURPOSE, job_id=job_id)
     incoming = _Incoming(
         request_id=f"req_{uuid.uuid4().hex[:12]}",
         chat_id=chat_id,

@@ -59,6 +59,11 @@ from shared.result import Err, Ok, Result
 
 type Card = dict[str, Any]
 
+
+class DiscussionStarter(Protocol):
+    def __call__(self, chat_id: str, content: str, *, job_id: str) -> None: ...
+
+
 PROPOSAL_MINUTES = int(PROPOSAL_LIFETIME.total_seconds() // 60)
 EXPIRED_TITLE = "这个确认已失效"
 EXPIRED_REASON = f"已经处理过、被新的请求替换，或超过 {PROPOSAL_MINUTES} 分钟。需要的话重新说一遍。"
@@ -114,7 +119,7 @@ class JobControl:
         spawn: Callable[[Callable[[], None]], None],
         scripts: ScriptStore,
         diagnoses: Callable[[str], str | None],
-        start_discussion: Callable[[str, str], None],
+        start_discussion: DiscussionStarter,
     ) -> None:
         self._service = service
         self._pending = pending
@@ -284,6 +289,14 @@ class JobControl:
         proposal = self._pending.current(chat_id)
         return proposal is not None and _reply_to(proposal, text) is not Reply.OTHER
 
+    def is_coded_answer(self, chat_id: str, text: str) -> bool:
+        proposal = self._pending.current(chat_id)
+        return (
+            proposal is not None
+            and proposal.confirm_code is not None
+            and _reply_to(proposal, text) is Reply.CONFIRM
+        )
+
     def discard(self, chat_id: str) -> None:
         self._pending.discard(chat_id)
 
@@ -346,7 +359,9 @@ class JobControl:
             closed_card(title=f"{DISCUSS_STARTED}{job.name}", reason=DISCUSS_REASON),
         )
         self._start_discussion(
-            action.chat_id, discussion_message(job, run, timezone=self._service.timezone())
+            action.chat_id,
+            discussion_message(job, run, timezone=self._service.timezone()),
+            job_id=job_id,
         )
 
     def run_detail(self, job_id: str, run_id: str) -> str:
