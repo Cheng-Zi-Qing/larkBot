@@ -71,7 +71,8 @@ def _is_acceptable(source: Path, before: dict[str, Any]) -> bool:
     invalid = [
         name
         for name, tool in tools.TOOL_REGISTRY.items()
-        if name not in before and not _has_valid_schema(tool.claude_schema)
+        if name not in before
+        and (not _has_valid_schema(tool.claude_schema) or tool.area not in tools.TOOL_AREAS)
     ]
     if invalid:
         logger.error(

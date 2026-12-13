@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="search_meetings",
+        area="meetings",
         description="搜索会议记录",
         identity="user",
         label="搜索会议",

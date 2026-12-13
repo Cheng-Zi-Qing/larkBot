@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="search_messages",
+        area="im",
         description="搜索飞书消息",
         identity="user",
         label="搜索消息",
@@ -35,6 +36,7 @@ register(
 register(
     ToolDef(
         name="get_chat_history",
+        area="im",
         description="获取群聊/私聊的历史消息",
         identity="user",
         label="读取聊天记录",
@@ -65,6 +67,7 @@ register(
 register(
     ToolDef(
         name="send_message",
+        area="im",
         description="向群聊/私聊发送消息",
         identity="bot",
         category="communicate",
@@ -97,6 +100,7 @@ register(
 register(
     ToolDef(
         name="reply_message",
+        area="im",
         description="回复指定消息",
         identity="bot",
         category="communicate",
@@ -129,6 +133,7 @@ register(
 register(
     ToolDef(
         name="search_chats",
+        area="im",
         description="搜索群聊",
         identity="user",
         label="搜索会话",

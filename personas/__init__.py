@@ -8,7 +8,7 @@ import config
 from extensions import load_persona_rules
 
 from . import analyst, assistant, pm, reviewer
-from .base import BASE_RULES, PersonaDef
+from .base import BASE_RULES, PersonaDef, missing_area_hint
 
 DEFAULT_KEY = "assistant"
 SWITCH_PREFIXES = ("切换到", "切换成", "切换为", "切到", "换成", "换到", "改成", "改用", "转到")
@@ -107,6 +107,9 @@ def build_system_prompt(key: str, workflow_context: str = "") -> str:
             parts.append(f"\n[可借用的{up.name}框架] " + "；".join(up.thinking_frameworks[:3]))
 
     parts.append(f"\n{BASE_RULES}")
+    hint = missing_area_hint(persona.tool_areas)
+    if hint:
+        parts.append(hint)
 
     custom_rules = load_persona_rules(config.PERSONA_RULES_FILE)
     if custom_rules:

@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="list_mail",
+        area="mail",
         description="列出/搜索邮件摘要",
         identity="user",
         label="查看邮件",
@@ -35,6 +36,7 @@ register(
 register(
     ToolDef(
         name="read_mail",
+        area="mail",
         description="读取单封邮件完整内容",
         identity="user",
         label="读取邮件",
@@ -61,6 +63,7 @@ register(
 register(
     ToolDef(
         name="send_mail",
+        area="mail",
         description="撰写并发送邮件（默认存草稿，需确认后发送）",
         identity="user",
         category="communicate",
@@ -101,6 +104,7 @@ register(
 register(
     ToolDef(
         name="reply_mail",
+        area="mail",
         description="回复邮件（默认存草稿，需确认后发送）",
         identity="user",
         category="communicate",

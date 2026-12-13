@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from personas.base import PersonaDef
+from personas.base import COMMON_TOOL_AREAS, PersonaDef
 
 PERSONA = PersonaDef(
     key="reviewer",
@@ -73,4 +73,5 @@ PERSONA = PersonaDef(
     workflows=["report_review", "review_verify"],
     aliases=["审稿人", "严苛审稿人", "审稿", "审核", "审核员"],
     tool_categories=frozenset({"read", "write", "research"}),
+    tool_areas=COMMON_TOOL_AREAS | {"drive", "wiki"},
 )

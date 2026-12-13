@@ -77,6 +77,7 @@ def meeting_digest(inputs: dict, context: dict) -> str:
 register(
     ToolDef(
         name="meeting_digest",
+        area="assistant",
         description="整理会议纪要（决议+待办+负责人）",
         identity="",
         category="research",
@@ -180,6 +181,7 @@ def weekly_report_builder(inputs: dict, context: dict) -> str:
 register(
     ToolDef(
         name="weekly_report_builder",
+        area="assistant",
         description="自动汇总生成周报",
         identity="",
         category="research",

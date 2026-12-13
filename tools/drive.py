@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="drive_upload",
+        area="drive",
         description="上传文件到云空间",
         identity="user",
         category="write",
@@ -38,6 +39,7 @@ register(
 register(
     ToolDef(
         name="drive_download",
+        area="drive",
         description="从云空间下载文件",
         identity="user",
         label="下载文件",
@@ -66,6 +68,7 @@ register(
 register(
     ToolDef(
         name="drive_export",
+        area="drive",
         description="导出云文档为本地文件（docx/pdf等）",
         identity="user",
         label="导出文档",
@@ -109,6 +112,7 @@ register(
 register(
     ToolDef(
         name="drive_import",
+        area="drive",
         description="导入本地文件为云文档",
         identity="user",
         category="write",
@@ -145,6 +149,7 @@ register(
 register(
     ToolDef(
         name="drive_create_folder",
+        area="drive",
         description="在云空间创建文件夹",
         identity="user",
         category="write",
@@ -179,6 +184,7 @@ register(
 register(
     ToolDef(
         name="drive_move",
+        area="drive",
         description="移动云空间文件/文件夹",
         identity="user",
         category="organize",
@@ -213,6 +219,7 @@ register(
 register(
     ToolDef(
         name="drive_delete",
+        area="drive",
         description="删除云空间文件（危险操作）",
         identity="user",
         category="organize",
@@ -245,6 +252,7 @@ register(
 register(
     ToolDef(
         name="drive_inspect",
+        area="drive",
         description="查看云空间文件元信息（类型/权限/token）",
         identity="user",
         label="查看文件信息",

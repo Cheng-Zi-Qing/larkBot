@@ -9,6 +9,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="create_doc",
+        area="docs",
         description=(
             "创建飞书文档。默认使用 XML 格式（支持富文本），也可用 markdown。"
             '链接语法：XML 用 <a href="URL">文字</a>，Markdown 用 [文字](URL)。'
@@ -56,6 +57,7 @@ register(
 register(
     ToolDef(
         name="read_doc",
+        area="docs",
         description=(
             "读取飞书文档。长文档先用 scope=outline 看大纲，再按节（section）、段落区间（range）"
             "或关键词（keyword）读需要的部分；要精确修改时加 detail=with-ids 拿到段落 ID。"
@@ -105,6 +107,7 @@ register(
 register(
     ToolDef(
         name="edit_doc",
+        area="docs",
         description=(
             "编辑已有飞书文档。改一段用 block_replace、在某段后插入用 block_insert_after、"
             "删段用 block_delete、移动用 block_move_after、复制用 block_copy_insert_after，"
@@ -171,6 +174,7 @@ register(
 register(
     ToolDef(
         name="rename_doc",
+        area="docs",
         description="修改飞书文档（或表格、多维表格、幻灯片、知识库节点）的标题",
         identity="user",
         category="write",
@@ -201,6 +205,7 @@ register(
 register(
     ToolDef(
         name="undo_doc_edit",
+        area="docs",
         description=(
             "撤销 bot 最近一次对文档的改动（用户说「撤销」「改回去」时用）。"
             "不给 doc 就撤销 bot 最近写过的那篇；再说一次撤销就再往前退一步。"
@@ -224,6 +229,7 @@ register(
 register(
     ToolDef(
         name="doc_history",
+        area="docs",
         description="列出飞书文档的历史版本（版本号、时间、编辑人），给 doc_revert 选版本用",
         identity="user",
         label="查看文档历史版本",
@@ -244,6 +250,7 @@ register(
 register(
     ToolDef(
         name="doc_revert",
+        area="docs",
         description="把飞书文档回滚到某个历史版本（history_version_id 来自 doc_history），之后的改动都会被撤掉",
         identity="user",
         category="write",
@@ -268,6 +275,7 @@ register(
 register(
     ToolDef(
         name="doc_diagram",
+        area="docs",
         description=(
             "在飞书文档里插入画板，或更新已有画板，内容用 mermaid 写（流程图、架构图、时序图）。"
             "插入时给 doc 和可选的 after_block_id（不给就加到文末）；更新时给 whiteboard_token。"
@@ -300,6 +308,7 @@ register(
 register(
     ToolDef(
         name="list_comments",
+        area="docs",
         description="列出飞书文档的评论（默认只看未解决的），带评论 ID、所在段落和回复",
         identity="user",
         label="查看文档评论",
@@ -321,6 +330,7 @@ register(
 register(
     ToolDef(
         name="add_comment",
+        area="docs",
         description=(
             "给飞书文档加评论。给 block_id（read_doc 的 detail=with-ids 取）就挂在那一段上，"
             "不给就是全文评论。评论以你的身份发出，协作者能看到"
@@ -346,6 +356,7 @@ register(
 register(
     ToolDef(
         name="reply_comment",
+        area="docs",
         description="回复飞书文档里的一条评论（comment_id 来自 list_comments）",
         identity="user",
         category="write",
@@ -367,6 +378,7 @@ register(
 register(
     ToolDef(
         name="resolve_comment",
+        area="docs",
         description="把飞书文档里的一条评论标为已解决",
         identity="user",
         category="write",
@@ -387,6 +399,7 @@ register(
 register(
     ToolDef(
         name="copy_doc",
+        area="docs",
         description="复制一篇飞书文档（比如从模板新建），默认放进「我的空间」",
         identity="user",
         category="organize",
@@ -409,6 +422,7 @@ register(
 register(
     ToolDef(
         name="list_doc_members",
+        area="docs",
         description="查看飞书文档的协作者和各自的权限",
         identity="user",
         label="查看文档协作者",
@@ -425,6 +439,7 @@ register(
 register(
     ToolDef(
         name="add_doc_member",
+        area="docs",
         description=(
             "给飞书文档添加协作者（会通知对方）。member_id 用 search_user 查到的 open_id，"
             "或邮箱（member_type=email）、群（openchat）、部门（opendepartmentid）"
@@ -458,6 +473,7 @@ register(
 register(
     ToolDef(
         name="search_docs",
+        area="docs",
         description="搜索飞书文档/云盘文件",
         identity="user",
         label="搜索文档",
@@ -486,6 +502,7 @@ register(
 register(
     ToolDef(
         name="doc_insert_media",
+        area="docs",
         description="向飞书文档中插入图片或文件",
         identity="user",
         category="write",

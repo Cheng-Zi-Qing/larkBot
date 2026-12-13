@@ -328,6 +328,7 @@ def _fmt_time(ts: int | None) -> str:
 register(
     ToolDef(
         name="recall_memory",
+        area="core",
         description="搜索历史对话记忆",
         identity="",
         category="research",

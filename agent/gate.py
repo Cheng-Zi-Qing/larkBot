@@ -75,6 +75,21 @@ def needs_approval(tool_call, approved_calls: set[str]) -> bool:
     return call_signature(tool_call.name, tool_call.input) not in approved_calls
 
 
+def build_unloaded_tool_results(tool_calls: list, loaded: set[str]) -> list[dict] | None:
+    unloaded = [tc.name for tc in tool_calls if tc.name not in loaded]
+    if not unloaded:
+        return None
+    refusal = (
+        f"[系统拦截] 当前角色没有加载 {'、'.join(dict.fromkeys(unloaded))}，"
+        "这一轮的工具都没有执行。"
+        "只用当前工具列表里的工具；做不到的事告诉用户，建议他说「切换到助理」再提一次。"
+    )
+    return [
+        {"type": "tool_result", "tool_use_id": tc.id, "content": refusal, "is_error": True}
+        for tc in tool_calls
+    ]
+
+
 def build_plan_first_block_results(tool_calls: list) -> list[dict]:
     """Build tool_result messages that block all tools when no plan exists."""
     results = []

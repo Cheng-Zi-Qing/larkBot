@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="create_slides",
+        area="slides",
         description="创建演示文稿",
         identity="user",
         category="write",

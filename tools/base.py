@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="read_table",
+        area="base",
         description="读取多维表格记录",
         identity="user",
         label="读取多维表格",
@@ -38,6 +39,7 @@ register(
 register(
     ToolDef(
         name="write_table",
+        area="base",
         description="向多维表格写入记录",
         identity="user",
         category="write",
@@ -73,6 +75,7 @@ register(
 register(
     ToolDef(
         name="query_table",
+        area="base",
         description="查询多维表格数据",
         identity="user",
         label="查询多维表格",
@@ -106,6 +109,7 @@ register(
 register(
     ToolDef(
         name="base_create",
+        area="base",
         description="创建多维表格应用",
         identity="user",
         category="write",
@@ -135,6 +139,7 @@ register(
 register(
     ToolDef(
         name="base_get",
+        area="base",
         description="获取多维表格应用信息",
         identity="user",
         label="查看多维表格信息",
@@ -163,6 +168,7 @@ register(
 register(
     ToolDef(
         name="table_list",
+        area="base",
         description="列出多维表格中的数据表",
         identity="user",
         label="列出数据表",
@@ -191,6 +197,7 @@ register(
 register(
     ToolDef(
         name="table_create",
+        area="base",
         description="在多维表格中创建数据表",
         identity="user",
         category="write",
@@ -226,6 +233,7 @@ register(
 register(
     ToolDef(
         name="field_list",
+        area="base",
         description="列出数据表的字段",
         identity="user",
         label="列出字段",
@@ -257,6 +265,7 @@ register(
 register(
     ToolDef(
         name="field_create",
+        area="base",
         description="在数据表中创建字段",
         identity="user",
         category="write",
@@ -293,6 +302,7 @@ register(
 register(
     ToolDef(
         name="record_get",
+        area="base",
         description="按 ID 获取多维表格记录",
         identity="user",
         label="获取记录",
@@ -330,6 +340,7 @@ register(
 register(
     ToolDef(
         name="record_list",
+        area="base",
         description="分页列出多维表格记录",
         identity="user",
         label="列出记录",
@@ -365,6 +376,7 @@ register(
 register(
     ToolDef(
         name="record_batch_create",
+        area="base",
         description="批量创建多维表格记录",
         identity="user",
         category="write",
@@ -401,6 +413,7 @@ register(
 register(
     ToolDef(
         name="record_batch_update",
+        area="base",
         description="批量更新多维表格记录",
         identity="user",
         category="write",
@@ -437,6 +450,7 @@ register(
 register(
     ToolDef(
         name="record_upsert",
+        area="base",
         description="创建或更新多维表格记录",
         identity="user",
         category="write",
@@ -475,6 +489,7 @@ register(
 register(
     ToolDef(
         name="record_delete",
+        area="base",
         description="删除多维表格记录（危险操作）",
         identity="user",
         category="organize",
@@ -509,6 +524,7 @@ register(
 register(
     ToolDef(
         name="record_upload_attachment",
+        area="base",
         description="上传附件到多维表格记录",
         identity="user",
         category="write",
@@ -548,6 +564,7 @@ register(
 register(
     ToolDef(
         name="view_list",
+        area="base",
         description="列出数据表的视图",
         identity="user",
         label="列出视图",
@@ -579,6 +596,7 @@ register(
 register(
     ToolDef(
         name="data_query",
+        area="base",
         description="用 JSON DSL 查询多维表格（聚合/过滤/排序）",
         identity="user",
         label="数据查询",

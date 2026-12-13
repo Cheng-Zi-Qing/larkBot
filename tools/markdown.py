@@ -5,6 +5,7 @@ from tools import ToolDef, _schema, register
 register(
     ToolDef(
         name="create_markdown",
+        area="markdown",
         description="创建 Markdown 云文档",
         identity="user",
         category="write",
@@ -39,6 +40,7 @@ register(
 register(
     ToolDef(
         name="read_markdown",
+        area="markdown",
         description="读取 Markdown 云文档原始内容",
         identity="user",
         label="读取 Markdown",
@@ -65,6 +67,7 @@ register(
 register(
     ToolDef(
         name="overwrite_markdown",
+        area="markdown",
         description="覆写 Markdown 云文档全部内容",
         identity="user",
         category="write",
@@ -97,6 +100,7 @@ register(
 register(
     ToolDef(
         name="patch_markdown",
+        area="markdown",
         description="局部替换 Markdown 云文档内容（按模式匹配替换）",
         identity="user",
         category="write",

@@ -139,6 +139,7 @@ def market_scanner(inputs: dict, context: dict) -> str:
 register(
     ToolDef(
         name="market_scanner",
+        area="analyst",
         description="市场机会扫描（融资+新品+痛点三角验证）",
         identity="",
         category="research",
@@ -300,6 +301,7 @@ def acquisition_research(inputs: dict, context: dict) -> str:
 register(
     ToolDef(
         name="acquisition_research",
+        area="analyst",
         description="拓客策略研究（渠道+打法+冷启动）",
         identity="",
         category="research",
