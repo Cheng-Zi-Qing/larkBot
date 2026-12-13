@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -14,9 +15,16 @@ import personas
 from agent import loop, tool_limits
 from agent.approvals import call_signature
 from agent.diagnosis import DISCUSSION_PURPOSE, DISCUSSION_TOOLS
-from agent.planner import PlanState, _persisted_plans, _plans_lock, awaits_answer
+from agent.planner import (
+    PlanState,
+    _persisted_plans,
+    _plans_lock,
+    approve_pending,
+    awaits_answer,
+)
 from agent.tool_limits import ChatToolLimits
 from llm import LLMResponse, ToolCall
+from local_files.policy import LocalAccess
 from tests.unit.agent.test_persona_binding import ScriptedClient
 from tools import ToolResult
 
@@ -385,3 +393,48 @@ def test_other_chats_keep_every_tool(discussing: ChatToolLimits) -> None:
 
     assert not client.tool_names[0] <= DISCUSSION_TOOLS
     assert "[讨论修复]" not in client.systems[0]
+
+
+@pytest.fixture
+def uploads(tmp_path: Path) -> Iterator[Path]:
+    home = tmp_path.resolve()
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_rsa").write_text("PRIVATE\n", encoding="utf-8")
+    (home / "chart.png").write_bytes(b"png")
+    access = LocalAccess(home=home, roots=(home,), private_paths=())
+    with patch("agent.loop.local_access", return_value=access):
+        yield home
+
+
+def test_an_upload_of_a_secret_file_never_runs(uploads: Path) -> None:
+    secret = {"doc": "D1", "file": str(uploads / ".ssh" / "id_rsa")}
+    plan = PlanState(steps=["插图"], confirmed=True, total_steps=1)
+    plan.approved_calls = [call_signature("doc_insert_media", secret)]
+    keep_plan(plan)
+    client = ScriptedClient(tools_round(("doc_insert_media", secret)), answer("插不了"))
+
+    run = run_rounds(client)
+
+    assert run.reply == "插不了"
+    run.execute_tool.assert_not_called()
+    assert "不能上传这个本机文件" in client.results[0][0]["content"]
+
+
+def test_an_upload_waits_for_the_owner_and_runs_once(uploads: Path) -> None:
+    chart = {"doc": "D1", "file": str(uploads / "chart.png")}
+    keep_plan(PlanState(steps=["插图"], confirmed=True, total_steps=1))
+
+    paused = run_rounds(ScriptedClient(tools_round(("doc_insert_media", chart))))
+
+    assert paused.reply.startswith(
+        f"⚠️ 即将执行: 修改 — 插入媒体（文档 D1；本机文件 {chart['file']}）"
+    )
+    paused.execute_tool.assert_not_called()
+    approve_pending(CHAT)
+    client = ScriptedClient(
+        tools_round(("doc_insert_media", chart)), tools_round(("doc_insert_media", chart))
+    )
+    again = run_rounds(client)
+
+    assert [call.args[1] for call in again.execute_tool.call_args_list] == ["doc_insert_media"]
+    assert again.reply.startswith("⚠️ 即将执行: 修改 — 插入媒体")

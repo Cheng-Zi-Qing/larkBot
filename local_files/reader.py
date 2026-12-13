@@ -16,6 +16,7 @@ MAX_SEARCH_ENTRIES = 20_000
 MAX_SEARCH_TOTAL_BYTES = 50 * 1024 * 1024
 MAX_SEARCHED_BYTES = 512 * 1024
 MAX_READ_BYTES = 2 * 1024 * 1024
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MAX_READ_LINES = 1000
 DEFAULT_READ_LINES = 400
 MAX_READ_CHARS = 30_000
@@ -117,6 +118,36 @@ def read_file(
     last = first + len(shown) - 1
     header = f"{path}（第 {first} 到 {last} 行，共 {len(lines)} 行）"
     return Ok(f"{header}\n{body[:MAX_READ_CHARS]}")
+
+
+def check_upload(access: LocalAccess, path_text: str) -> Result[Path]:
+    text = path_text.strip()
+    if not text.startswith("/"):
+        return Err("local.not_absolute", f"要上传的文件得写完整路径（以 / 开头），现在是「{text}」")
+    found = resolve(access, text)
+    if isinstance(found, Err):
+        return found
+    opened = _open_checked(access, found.value)
+    if isinstance(opened, Err):
+        return opened
+    fd, real = opened.value
+    try:
+        return _uploadable(fd, real)
+    finally:
+        os.close(fd)
+
+
+def _uploadable(fd: int, path: Path) -> Result[Path]:
+    info = os.fstat(fd)
+    if not stat.S_ISREG(info.st_mode):
+        return Err("local.not_a_file", f"{path} 不是普通文件")
+    if info.st_nlink > 1:
+        return Err("local.denied", f"{path} 有多个硬链接，可能就是某个密钥文件，不能上传")
+    if info.st_size > MAX_UPLOAD_BYTES:
+        return Err("local.too_large", f"{path} 太大，不能上传")
+    if PRIVATE_KEY_MARK.search(_read_up_to(fd, MAX_UPLOAD_BYTES)):
+        return Err("local.denied", f"{path} 里有私钥，不能上传")
+    return Ok(path)
 
 
 def _open_checked(access: LocalAccess, path: Path) -> Result[tuple[int, Path]]:

@@ -8,8 +8,10 @@ from agent.approvals import call_signature
 from agent.planner import PlanState
 from docs_access.collab import describe_comment, parse_grant
 from docs_access.requests import needs_confirmation
+from local_files.policy import LocalAccess
+from local_files.reader import check_upload
 from shared.hidden_text import VISIBLE_CONTROLS, has_invisible_characters
-from shared.result import Ok
+from shared.result import Err, Ok
 from tools import AUDIT_TOOLS, TOOL_REGISTRY, get_tool_labels
 
 type ToolResultBlock = dict[str, Any]
@@ -17,6 +19,8 @@ type ToolResultBlock = dict[str, Any]
 PLAN_FREE_ROUNDS = 2
 TARGET_CHARS = 50
 PREVIEW_CHARS = 30
+UPLOAD_TOOLS: Mapping[str, str] = {"doc_insert_media": "update"}
+UPLOAD_PATH_KEY = "file"
 MAIL_SENT_NOW = "立即发送"
 MAIL_DRAFT_ONLY = "只存草稿"
 TARGET_KEYS = ("title", "name", "subject", "doc", "app_token", "sheet", "url")
@@ -72,8 +76,12 @@ def _is_read_only(tool_name: str) -> bool:
     return tool is None or tool.category == READ_CATEGORY
 
 
+def approval_operation(tool_name: str) -> str | None:
+    return AUDIT_TOOLS.get(tool_name) or UPLOAD_TOOLS.get(tool_name)
+
+
 def needs_approval(tool_call: ToolCallLike, approved_calls: set[str]) -> bool:
-    if tool_call.name not in AUDIT_TOOLS:
+    if approval_operation(tool_call.name) is None:
         return False
     if not needs_confirmation(tool_call.name, tool_call.input):
         return False
@@ -110,6 +118,22 @@ def build_limited_tool_results(
 
 def build_plan_first_block_results(tool_calls: Sequence[ToolCallLike]) -> list[ToolResultBlock]:
     return refused_results(tool_calls, PLAN_FIRST_REFUSAL)
+
+
+def build_upload_refusals(
+    tool_calls: Sequence[ToolCallLike], access: LocalAccess
+) -> list[ToolResultBlock] | None:
+    for call in tool_calls:
+        if call.name not in UPLOAD_TOOLS:
+            continue
+        checked = check_upload(access, _raw_text(call.input, UPLOAD_PATH_KEY))
+        if isinstance(checked, Err):
+            refusal = (
+                f"[系统拦截] {call.name} 不能上传这个本机文件：{checked.message}。"
+                "这一轮的工具都没有执行。换一个用户目录里的普通文件，写完整路径。"
+            )
+            return refused_results(tool_calls, refusal)
+    return None
 
 
 def refused_results(tool_calls: Sequence[ToolCallLike], refusal: str) -> list[ToolResultBlock]:
@@ -157,6 +181,9 @@ def _delivery_description(tool_name: str, tool_input: Mapping[str, Any]) -> str:
     if tool_name == "send_message":
         text = _body_summary(_text(tool_input, "text"))
         return f"发到会话 {_text(tool_input, 'chat_id')}；{text}"
+    if tool_name in UPLOAD_TOOLS:
+        file_path = _text(tool_input, UPLOAD_PATH_KEY)
+        return f"文档 {_text(tool_input, 'doc')}；本机文件 {file_path}"
     if tool_name == "reply_message":
         text = _body_summary(_text(tool_input, "text"))
         return f"原消息 {_text(tool_input, 'message_id')}；{text}"
@@ -188,8 +215,12 @@ def _preview(text: str) -> str:
 
 
 def _text(tool_input: Mapping[str, Any], key: str) -> str:
+    return _one_line(_raw_text(tool_input, key))
+
+
+def _raw_text(tool_input: Mapping[str, Any], key: str) -> str:
     value = tool_input.get(key, "")
-    return _one_line(value) if isinstance(value, str) else ""
+    return value if isinstance(value, str) else ""
 
 
 def _one_line(text: str) -> str:
