@@ -34,18 +34,22 @@ class ChatToolLimits:
             limit = self._by_chat.get(chat_id)
             if limit is None:
                 return None
-            if now >= limit.expires_at:
-                del self._by_chat[chat_id]
-                return None
             renewed = ToolLimit(limit.tools, limit.purpose, now + self._idle)
             self._by_chat[chat_id] = renewed
             return renewed
 
-    def lift(self, chat_id: str) -> bool:
+    def close_if_idle(self, chat_id: str) -> bool:
         now = self._clock()
         with self._lock:
-            limit = self._by_chat.pop(chat_id, None)
-        return limit is not None and now < limit.expires_at
+            limit = self._by_chat.get(chat_id)
+            if limit is None or now < limit.expires_at:
+                return False
+            del self._by_chat[chat_id]
+            return True
+
+    def lift(self, chat_id: str) -> bool:
+        with self._lock:
+            return self._by_chat.pop(chat_id, None) is not None
 
 
 class _Installed:

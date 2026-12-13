@@ -8,6 +8,7 @@ from agent.approvals import call_signature
 from agent.planner import PlanState
 from docs_access.collab import describe_comment, parse_grant
 from docs_access.requests import needs_confirmation
+from shared.hidden_text import VISIBLE_CONTROLS, has_invisible_characters
 from shared.result import Ok
 from tools import AUDIT_TOOLS, TOOL_REGISTRY, get_tool_labels
 
@@ -16,6 +17,8 @@ type ToolResultBlock = dict[str, Any]
 PLAN_FREE_ROUNDS = 2
 TARGET_CHARS = 50
 PREVIEW_CHARS = 30
+MAIL_SENT_NOW = "立即发送"
+MAIL_DRAFT_ONLY = "只存草稿"
 TARGET_KEYS = ("title", "name", "subject", "doc", "app_token", "sheet", "url")
 PREVIEW_KEYS = ("content", "text", "body")
 OPERATION_LABELS = {"create": "创建", "update": "修改", "delete": "删除"}
@@ -141,6 +144,7 @@ def _delivery_description(tool_name: str, tool_input: Mapping[str, Any]) -> str:
     if tool_name == "send_mail":
         copied = _text(tool_input, "cc")
         parts = [
+            _mail_mode(tool_input),
             f"收件人 {_text(tool_input, 'to') or '（空）'}",
             *([f"抄送 {copied}"] if copied else []),
             f"主题「{_text(tool_input, 'subject')}」",
@@ -149,7 +153,7 @@ def _delivery_description(tool_name: str, tool_input: Mapping[str, Any]) -> str:
         return "；".join(parts)
     if tool_name == "reply_mail":
         body = _body_summary(_text(tool_input, "body"))
-        return f"原邮件 {_text(tool_input, 'message_id')}；{body}"
+        return f"{_mail_mode(tool_input)}；原邮件 {_text(tool_input, 'message_id')}；{body}"
     if tool_name == "send_message":
         text = _body_summary(_text(tool_input, "text"))
         return f"发到会话 {_text(tool_input, 'chat_id')}；{text}"
@@ -157,6 +161,10 @@ def _delivery_description(tool_name: str, tool_input: Mapping[str, Any]) -> str:
         text = _body_summary(_text(tool_input, "text"))
         return f"原消息 {_text(tool_input, 'message_id')}；{text}"
     return ""
+
+
+def _mail_mode(tool_input: Mapping[str, Any]) -> str:
+    return MAIL_SENT_NOW if tool_input.get("confirm_send") else MAIL_DRAFT_ONLY
 
 
 def _body_summary(body: str) -> str:
@@ -181,4 +189,11 @@ def _preview(text: str) -> str:
 
 def _text(tool_input: Mapping[str, Any], key: str) -> str:
     value = tool_input.get(key, "")
-    return value if isinstance(value, str) else ""
+    return _one_line(value) if isinstance(value, str) else ""
+
+
+def _one_line(text: str) -> str:
+    shown = "".join(
+        " " if char in VISIBLE_CONTROLS or has_invisible_characters(char) else char for char in text
+    )
+    return " ".join(shown.split())

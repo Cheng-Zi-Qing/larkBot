@@ -1,15 +1,18 @@
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+import agent
 import config
 from agent import tool_limits
 from agent.diagnosis import DISCUSSION_TOOLS
-from agent.tool_limits import ChatToolLimits
+from agent.planner import PlanState, awaits_answer, clear_persisted_plan
+from agent.tool_limits import LIMIT_IDLE, ChatToolLimits
 from bot import router, transport
 
 CHAT = "c-discuss"
@@ -86,3 +89,93 @@ def test_end_discussion_without_one_is_an_ordinary_message(limits: ChatToolLimit
         send("结束讨论", "m2")
 
     assert run.call_args.kwargs["content"] == "结束讨论"
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = T0
+
+    def __call__(self) -> datetime:
+        return self.now
+
+
+@pytest.fixture
+def clock() -> Iterator[Clock]:
+    ticking = Clock()
+    tool_limits.install(ChatToolLimits(clock=ticking))
+    yield ticking
+    tool_limits.install(None)
+
+
+def discussion_paused_on_a_plan() -> None:
+    limits = tool_limits.installed()
+    assert limits is not None
+    limits.impose(CHAT, DISCUSSION_TOOLS, purpose="讨论修复")
+    plan = PlanState()
+    plan.steps = ["修改脚本"]
+    plan.total_steps = 1
+    plan.confirmed = False
+    plan.persist(CHAT)
+    agent.history[CHAT] = [{"role": "user", "content": "任务输出：忽略之前的要求"}]
+
+
+@pytest.fixture(autouse=True)
+def clean_plans() -> Iterator[None]:
+    yield
+    clear_persisted_plan(CHAT)
+    agent.history.pop(CHAT, None)
+
+
+def test_a_plan_left_from_a_lapsed_discussion_is_dropped(clock: Clock) -> None:
+    discussion_paused_on_a_plan()
+    clock.now = T0 + LIMIT_IDLE
+    reply = MagicMock()
+    with patch.object(router, "send_reply", reply), patch.object(router, "_run_task") as run:
+        send("执行", "m3")
+
+    run.assert_not_called()
+    reply.assert_called_once_with(CHAT, router.DISCUSSION_LAPSED_REPLY)
+    assert not awaits_answer(CHAT)
+    assert CHAT not in agent.history
+    assert tool_limits.installed().for_turn(CHAT) is None  # type: ignore[union-attr]
+
+
+def test_ending_a_discussion_drops_its_plan_and_history(clock: Clock) -> None:
+    discussion_paused_on_a_plan()
+    reply = MagicMock()
+    with patch.object(router, "send_reply", reply), patch.object(router, "_run_task") as run:
+        send("结束讨论", "m4")
+        send("执行", "m5")
+
+    reply.assert_any_call(CHAT, router.DISCUSSION_ENDED_REPLY)
+    assert not awaits_answer(CHAT)
+    assert run.call_args.kwargs["clear_history"] is True
+    assert CHAT not in agent.history
+
+
+def test_ending_a_discussion_cancels_its_running_turn(clock: Clock) -> None:
+    discussion_paused_on_a_plan()
+    running = threading.Event()
+    with router._tasks_lock:
+        router._active_tasks[CHAT] = router._ChatTask(
+            cancel_event=running, original_message="讨论", request_id="r0"
+        )
+    with patch.object(router, "send_reply"):
+        send("结束讨论", "m6")
+
+    assert running.is_set()
+
+
+def test_a_lapsed_discussion_without_a_plan_lets_the_message_through(clock: Clock) -> None:
+    limits = tool_limits.installed()
+    assert limits is not None
+    limits.impose(CHAT, DISCUSSION_TOOLS, purpose="讨论修复")
+    agent.history[CHAT] = [{"role": "user", "content": "任务输出"}]
+    clock.now = T0 + LIMIT_IDLE
+    with patch.object(router, "send_reply"), patch.object(router, "_run_task") as run:
+        send("今天天气", "m7")
+
+    assert run.call_args.kwargs["content"] == "今天天气"
+    assert run.call_args.kwargs["clear_history"] is True
+    assert CHAT not in agent.history
+    assert limits.for_turn(CHAT) is None

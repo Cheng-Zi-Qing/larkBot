@@ -44,19 +44,24 @@ def test_each_turn_renews_the_limit() -> None:
     assert renewed.expires_at == clock.now + LIMIT_IDLE
 
 
-def test_an_idle_limit_expires() -> None:
+def test_an_idle_limit_closes_only_when_asked() -> None:
     clock = Clock()
     limits = ChatToolLimits(clock=clock)
     limits.impose("c1", TOOLS, purpose="讨论修复")
 
+    clock.now = T0 + LIMIT_IDLE - timedelta(seconds=1)
+    assert limits.close_if_idle("c1") is False
     clock.now = T0 + LIMIT_IDLE
+    assert limits.for_turn("c1") is not None
+    clock.now = T0 + 2 * LIMIT_IDLE
 
+    assert limits.close_if_idle("c1") is True
     assert limits.for_turn("c1") is None
-    clock.now = T0
-    assert limits.for_turn("c1") is None
+    assert limits.close_if_idle("c1") is False
+    assert limits.close_if_idle("c2") is False
 
 
-def test_lifting_reports_whether_a_live_limit_was_there() -> None:
+def test_lifting_reports_whether_a_limit_was_there() -> None:
     clock = Clock()
     limits = ChatToolLimits(clock=clock)
     limits.impose("c1", TOOLS, purpose="讨论修复")
@@ -65,7 +70,8 @@ def test_lifting_reports_whether_a_live_limit_was_there() -> None:
     assert limits.lift("c1") is True
     assert limits.lift("c1") is False
     assert limits.for_turn("c1") is None
-    clock.now = T0 + LIMIT_IDLE
+    clock.now = T0 + 5 * LIMIT_IDLE
+    assert limits.lift("c2") is True
     assert limits.lift("c2") is False
 
 
@@ -79,5 +85,7 @@ def test_a_limit_lives_while_turns_come_within_the_idle_window(gaps: list[int]) 
     alive = True
     for gap in gaps:
         clock.now += timedelta(seconds=gap)
-        alive = alive and timedelta(seconds=gap) < LIMIT_IDLE
+        closed = limits.close_if_idle("c1")
+        assert closed is (alive and timedelta(seconds=gap) >= LIMIT_IDLE)
+        alive = alive and not closed
         assert (limits.for_turn("c1") is not None) is alive
