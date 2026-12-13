@@ -251,4 +251,4 @@ def test_only_overwriting_or_new_sheets_need_confirmation(
     plan = PlanState(steps=["写表"], confirmed=True, total_steps=1)
     call = SimpleNamespace(id="t1", name=name, input=arguments)
 
-    assert classify_round([call], plan, set(), []) is disposition
+    assert classify_round([call], plan, set()) is disposition

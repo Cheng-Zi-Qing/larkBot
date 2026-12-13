@@ -14,6 +14,8 @@ import config
 import llm
 import logger as error_log
 import personas
+from agent import tool_limits
+from agent.diagnosis import DISCUSSION_PURPOSE, DISCUSSION_TOOLS
 from agent.planner import (
     _CONFIRM_REQUEST_MARKERS,
     approve_pending,
@@ -57,6 +59,13 @@ PLAN_ADJUSTED_REPLY = "📝 收到调整要求，重新执行。"
 PLAN_DOC_FOOTER = "📄 计划和结果已记入[执行记录]({url})"
 ROUTING_HINT = "💡 这类问题交给「{name}」可能更好，说「切换到{name}」就行"
 PERSONA_SWITCHED_REPLY = "已切换为：{name}"
+END_DISCUSSION_WORDS = ("结束讨论", "退出讨论")
+DISCUSSION_ENDED_REPLY = "已结束讨论修复，讨论里还没确认的计划作废，从下一句话起恢复全部工具。"
+DISCUSSION_LAPSED_REPLY = (
+    "讨论修复已经超过 30 分钟没有动静，自动结束了，讨论里还没确认的计划作废。"
+    "要继续修，请重新点「讨论修复」。"
+)
+DISCUSSION_UNGUARDED_REPLY = "讨论修复没有开始：工具限制没有就绪，请稍后再点一次。"
 
 _INTENT_PROMPT = (
     "你是一个意图分类器。用户之前发了一条消息启动了任务，现在又发了新消息。\n"
@@ -156,6 +165,12 @@ def handle_message(event: dict[str, Any]) -> None:
 
 
 def start_discussion(chat_id: str, content: str) -> None:
+    limits = tool_limits.installed()
+    if limits is None:
+        logger.error("bot.discussion_unguarded chat_id=%s", chat_id)
+        send_reply(chat_id, DISCUSSION_UNGUARDED_REPLY)
+        return
+    limits.impose(chat_id, DISCUSSION_TOOLS, purpose=DISCUSSION_PURPOSE)
     incoming = _Incoming(
         request_id=f"req_{uuid.uuid4().hex[:12]}",
         chat_id=chat_id,
@@ -167,9 +182,42 @@ def start_discussion(chat_id: str, content: str) -> None:
         _start(incoming, content, clear_history=True)
 
 
+def _closed_discussion(incoming: _Incoming) -> bool:
+    limits = tool_limits.installed()
+    if limits is None:
+        return False
+    chat_id = incoming.chat_id
+    if incoming.content.strip() in END_DISCUSSION_WORDS and limits.lift(chat_id):
+        _forget_discussion(chat_id)
+        logger.info("bot.discussion_ended chat_id=%s", chat_id)
+        send_reply(chat_id, DISCUSSION_ENDED_REPLY)
+        return True
+    if not limits.close_if_idle(chat_id):
+        return False
+    had_plan = awaits_answer(chat_id)
+    _forget_discussion(chat_id)
+    logger.info("bot.discussion_lapsed chat_id=%s had_plan=%s", chat_id, had_plan)
+    if had_plan:
+        send_reply(chat_id, DISCUSSION_LAPSED_REPLY)
+    return had_plan
+
+
+def _forget_discussion(chat_id: str) -> None:
+    with _tasks_lock:
+        running = _active_tasks.get(chat_id)
+    if running is not None:
+        running.cancel_event.set()
+    if awaits_answer(chat_id):
+        _record_answer(chat_id, PlanAnswer.CANCELLED)
+    clear_persisted_plan(chat_id)
+    agent.history.pop(chat_id, None)
+
+
 def _route(incoming: _Incoming) -> None:
     if incoming.content.startswith("/"):
         _handle_command(incoming)
+        return
+    if _closed_discussion(incoming):
         return
     if _switched_persona(incoming):
         return

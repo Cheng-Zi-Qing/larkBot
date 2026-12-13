@@ -14,7 +14,7 @@ import bot
 import config
 import tools
 import web_tools
-from agent.diagnosis import DIAGNOSIS_READS
+from agent.diagnosis import DIAGNOSIS_READS, DISCUSSION_TOOLS
 from agent.unattended import UNATTENDED_READS, WEB_TOOLS
 from web_tools import require_public_url
 
@@ -113,3 +113,12 @@ def test_diagnosis_only_reads() -> None:
     assert DIAGNOSIS_READS.isdisjoint(
         WEB_TOOLS | {"run_command", "propose_script", "propose_job_change", "get_command_results"}
     )
+
+
+def test_a_discussion_can_only_read_and_propose() -> None:
+    assert DISCUSSION_TOOLS - {"submit_plan"} <= set(tools.TOOL_REGISTRY)
+    assert DISCUSSION_TOOLS.isdisjoint(tools.AUDIT_TOOLS)
+    assert DISCUSSION_TOOLS.isdisjoint(WEB_TOOLS)
+    for name in DISCUSSION_TOOLS - {"submit_plan"}:
+        assert tools.TOOL_REGISTRY[name].area in {"local", "jobs"}
+        assert tools.TOOL_REGISTRY[name].category == "read"

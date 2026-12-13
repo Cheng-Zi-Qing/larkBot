@@ -149,7 +149,7 @@ def test_visible_collaboration_writes_need_confirmation(
 ) -> None:
     plan = PlanState(steps=["处理评论"], confirmed=True, total_steps=1)
 
-    assert classify_round([call(name, arguments)], plan, set(), []) is disposition
+    assert classify_round([call(name, arguments)], plan, set()) is disposition
 
 
 def test_a_sharing_confirmation_names_the_person_and_permission() -> None:

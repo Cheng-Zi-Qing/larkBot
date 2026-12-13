@@ -23,6 +23,7 @@ MODULES = (
     "local_files/redact.py",
     "jobs/script_spec.py",
     "jobs/diagnosis.py",
+    "agent/tool_limits.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0

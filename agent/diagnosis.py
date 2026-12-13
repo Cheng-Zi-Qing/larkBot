@@ -15,6 +15,22 @@ from jobs.spec import DEFAULT_PERSONA, JobSpec
 from shared.result import Err, Result
 
 DIAGNOSIS_READS = frozenset({"local_list", "local_search", "local_read", "get_script"})
+DISCUSSION_TOOLS = frozenset(
+    {
+        "local_list",
+        "local_search",
+        "local_read",
+        "get_command_results",
+        "run_command",
+        "list_jobs",
+        "get_job_runs",
+        "get_script",
+        "propose_job_change",
+        "propose_script",
+        "submit_plan",
+    }
+)
+DISCUSSION_PURPOSE = "讨论修复"
 DIAGNOSIS_ROUNDS = 8
 KEPT_DIAGNOSES = 20
 DIAGNOSIS_COOLDOWN = timedelta(hours=6)
