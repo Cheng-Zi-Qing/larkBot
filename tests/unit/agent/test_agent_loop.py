@@ -483,3 +483,23 @@ def test_only_turns_outside_a_discussion_reach_the_session_store(
 
     assert reply == "好"
     assert memory.persist_message.call_count == saved
+
+
+def test_a_discussion_acts_without_a_plan(discussing: ChatToolLimits) -> None:
+    reads = [("local_list", {"path": "~"}), ("local_read", {"path": "~/x"})]
+    client = ScriptedClient(
+        *(tools_round(read) for read in reads),
+        tools_round(("run_command", {"command": "ls"})),
+        answer("卡片发出去了"),
+    )
+
+    run = run_rounds(client)
+
+    assert run.reply == "卡片发出去了"
+    assert run.plans == []
+    assert [call.args[1] for call in run.execute_tool.call_args_list] == [
+        "local_list",
+        "local_read",
+        "run_command",
+    ]
+    assert "submit_plan" not in client.tool_names[0]

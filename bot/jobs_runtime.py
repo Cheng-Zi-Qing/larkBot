@@ -200,6 +200,7 @@ def build_job_control(
         scripts=scripts,
         diagnoses=diagnoses,
         start_discussion=router.start_discussion,
+        continue_chat=router.continue_chat,
     )
 
 

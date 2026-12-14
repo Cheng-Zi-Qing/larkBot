@@ -82,6 +82,11 @@ DISCUSS_REASON = (
 )
 DECISIONS = frozenset(decision.value for decision in Decision)
 CHANGES = frozenset(kind.value for kind in ChangeKind)
+COMMAND_NO_EXIT_CODE = "没有正常结束（超时、被取消或出错）"
+COMMAND_FINISHED_NOTE = (
+    "[系统] 你提议的命令用户已确认，执行完了：{ending}，结果卡片已经发给用户。"
+    "用 get_command_results 看输出，接着刚才的话题往下说；不要重复执行同一条命令。"
+)
 
 logger = logging.getLogger(__name__)
 
@@ -115,6 +120,7 @@ class JobControl:
         scripts: ScriptStore,
         diagnoses: Callable[[str], str | None],
         start_discussion: Callable[[str, str], None],
+        continue_chat: Callable[[str, str], None],
     ) -> None:
         self._service = service
         self._pending = pending
@@ -128,6 +134,7 @@ class JobControl:
         self._scripts = scripts
         self._diagnoses = diagnoses
         self._start_discussion = start_discussion
+        self._continue_chat = continue_chat
 
     def show_jobs(self, chat_id: str) -> str:
         text = self._service.list_text()
@@ -487,6 +494,7 @@ class JobControl:
             self._command_log.record(request, outcome)
             logger.info("bot.command_finished cwd=%s exit_code=%s", request.cwd, outcome.exit_code)
             self._channel.send(chat_id, command_result_card(request, outcome=outcome))
+            self._continue_chat(chat_id, _command_finished_note(outcome))
 
         return command_started_card(request), lambda: self._spawn(finish)
 
@@ -562,3 +570,8 @@ def install(control: JobControl | None) -> None:
 
 def installed() -> JobControl | None:
     return _Installed.control
+
+
+def _command_finished_note(outcome: CommandOutcome) -> str:
+    ending = COMMAND_NO_EXIT_CODE if outcome.exit_code is None else f"退出码 {outcome.exit_code}"
+    return COMMAND_FINISHED_NOTE.format(ending=ending)

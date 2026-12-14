@@ -179,3 +179,39 @@ def test_a_lapsed_discussion_without_a_plan_lets_the_message_through(clock: Cloc
     assert run.call_args.kwargs["clear_history"] is True
     assert CHAT not in agent.history
     assert limits.for_turn(CHAT) is None
+
+
+@pytest.mark.parametrize(("discussing", "clears"), [(True, False), (False, True)])
+def test_a_follow_up_keeps_the_conversation_only_during_a_discussion(
+    limits: ChatToolLimits, discussing: bool, clears: bool
+) -> None:
+    if discussing:
+        limits.impose(CHAT, DISCUSSION_TOOLS, purpose="讨论修复")
+    with patch.object(router, "_run_task") as run:
+        send("那退出码 128 是什么原因", "m-follow")
+
+    assert run.call_args.kwargs["clear_history"] is clears
+
+
+def test_continuing_a_chat_runs_an_owner_turn_on_the_same_conversation(
+    limits: ChatToolLimits,
+) -> None:
+    with patch.object(router, "_run_task") as run:
+        router.continue_chat(CHAT, "命令执行完了")
+
+    [(request_id, chat_id, sender_id)] = [call.args for call in run.call_args_list]
+    assert request_id.startswith("req_")
+    assert (chat_id, sender_id) == (CHAT, OWNER)
+    assert run.call_args.kwargs["content"] == "命令执行完了"
+    assert run.call_args.kwargs["clear_history"] is False
+
+
+def test_continuing_a_chat_leaves_a_running_turn_alone(limits: ChatToolLimits) -> None:
+    with router._tasks_lock:
+        router._active_tasks[CHAT] = router._ChatTask(
+            cancel_event=threading.Event(), original_message="在跑", request_id="r1"
+        )
+    with patch.object(router, "_run_task") as run:
+        router.continue_chat(CHAT, "命令执行完了")
+
+    run.assert_not_called()

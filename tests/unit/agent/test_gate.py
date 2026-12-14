@@ -54,6 +54,22 @@ def test_a_round_is_classified_by_plan_and_tools(
     assert classify_round(calls, plan, set()) is expected
 
 
+@pytest.mark.parametrize(
+    ("calls", "expected"),
+    [
+        ([call("create_doc")], RoundType.HITL_PAUSE),
+        ([call("read_doc")], RoundType.TOOL_EXEC),
+        ([call("submit_plan")], RoundType.TOOL_EXEC),
+    ],
+)
+def test_without_a_required_plan_only_approvals_hold_a_round(
+    calls: list[Any], expected: RoundType
+) -> None:
+    plan = new_plan(step_counter=5)
+
+    assert classify_round(calls, plan, set(), plan_required=False) is expected
+
+
 def test_all_loaded_tools_are_not_refused() -> None:
     assert build_unloaded_tool_results([call("read_doc")], {"read_doc"}) is None
 
