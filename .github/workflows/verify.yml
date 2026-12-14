@@ -15,6 +15,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --frozen
-      - run: make verify
+      - run: make check PYTEST_WORKERS=0
+      - run: make mutate-changed BASE=origin/${{ github.base_ref }}
       - if: github.event_name == 'pull_request'
         run: ./scripts/guard-test-changes.sh origin/${{ github.base_ref }}

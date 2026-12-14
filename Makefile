@@ -1,8 +1,10 @@
 .PHONY: init install start stop restart status logs clean test-llm test-dry test-agent \
-	fmt fmt-check lint lint-hints typecheck test mutate check check-fast verify
+	fmt fmt-check lint lint-hints typecheck test mutate mutate-changed check check-fast verify
 
 CTL = ./scripts/ctl.sh
 UV = uv run --frozen
+BASE ?= origin/main
+PYTEST_WORKERS ?= auto
 
 init:
 	$(UV) python -m scripts.init_env
@@ -58,7 +60,7 @@ typecheck:
 	$(UV) mypy .
 
 test:
-	$(UV) pytest -n auto --cov --cov-report=term-missing:skip-covered
+	$(UV) pytest -n $(PYTEST_WORKERS) --cov --cov-report=term-missing:skip-covered
 
 mutate:
 	rm -rf mutants
@@ -72,5 +74,12 @@ check-fast:
 	$(UV) ruff format --check $(FILE)
 	$(UV) ruff check $(FILE)
 	$(UV) mypy $(FILE)
+
+mutate-changed:
+	@set -f; modules="$$(git diff --name-only $(BASE)...HEAD | $(UV) python -m scripts.mutation_gate --pick)"; \
+	if [ -z "$$modules" ]; then echo "no mutation-gated module changed, skipping"; exit 0; fi; \
+	rm -rf mutants; \
+	$(UV) mutmut run $$($(UV) python -m scripts.mutation_gate --patterns $$modules) && \
+	$(UV) python -m scripts.mutation_gate $$modules
 
 verify: check mutate

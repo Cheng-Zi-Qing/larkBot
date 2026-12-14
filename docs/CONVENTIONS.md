@@ -29,11 +29,12 @@
 | `make lint` | ruff 和 import-linter 分层契约 |
 | `make lint-hints` | 函数语句数、参数总数提示，不让检查失败 |
 | `make typecheck` | 类型检查 |
-| `make test` | 测试和覆盖率，`pytest-xdist` 按 CPU 核数并行（`-n auto`）；测试之间不能共享文件、端口或全局状态 |
+| `make test` | 测试和覆盖率，`pytest-xdist` 按 CPU 核数并行（`PYTEST_WORKERS`，默认 `auto`，`0` 是不并行）；测试之间不能共享文件、端口或全局状态 |
 | `make check` | 格式、lint、类型、测试；Stop hook 跑这个 |
 | `make check-fast FILE=<path>` | 刚编辑的文件的格式、lint、类型；编辑后由 hook 调用 |
 | `make mutate` | 变异测试（模块列表见 `scripts/mutation_gate.py` 和 `[tool.mutmut]`），每个模块分数低于 80% 就失败 |
-| `make verify` | CI 跑这个：`make check` 加 `make mutate`。CI 只在 PR 上跑（macOS runner，测试依赖 zsh、launchd、ps，不能换 Linux）；同一个 PR 推新提交会取消还在跑的旧一轮；合并到 main 不再重跑，PR 合并前要和 main 同步 |
+| `make mutate-changed BASE=<分支>` | 只对相对 `BASE`（默认 `origin/main`）改过的受变异测试的模块跑变异测试并判分；一个都没改就跳过 |
+| `make verify` | 本地完整验证：`make check` 加 `make mutate`。CI 跑的是 `make check PYTEST_WORKERS=0`（CI 只有 3 核，并行反而慢）加 `make mutate-changed`。CI 只在 PR 上跑（macOS runner，测试依赖 zsh、launchd、ps，不能换 Linux）；同一个 PR 推新提交会取消还在跑的旧一轮；合并到 main 不再重跑，PR 合并前要和 main 同步 |
 | `make test-dry` / `make test-agent` / `make test-llm` | 手动冒烟脚本（`scripts/`），要真实的 `.env`，不进 CI |
 
 ## 架构
