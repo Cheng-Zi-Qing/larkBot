@@ -1069,3 +1069,21 @@ def test_a_run_is_logged_with_its_job_and_run_ids() -> None:
 
     assert seen == [{"jobId": "job-a", "runId": "run-1"}]
     assert dict(log_context.current()) == {}
+
+
+def test_the_same_self_check_failure_is_reported_once_across_quick_restarts() -> None:
+    harness = build_harness()
+    harness.service.self_check_failed("lark-cli 没登录")
+    harness.clock.advance(timedelta(minutes=5))
+    rebuild_after_history(harness).service.self_check_failed("lark-cli 没登录")
+    rebuild_after_history(harness).service.self_check_failed("LLM 连不上")
+    harness.clock.advance(timedelta(minutes=30))
+    rebuild_after_history(harness).service.self_check_failed("LLM 连不上")
+
+    sent = [(alert.kind, alert.text) for alert in harness.notifier.sent]
+    assert sent == [
+        (AlertKind.SELF_CHECK_FAILED, "lark-cli 没登录"),
+        (AlertKind.SELF_CHECK_FAILED, "LLM 连不上"),
+        (AlertKind.SELF_CHECK_FAILED, "LLM 连不上"),
+    ]
+    assert len({alert.idempotency_key for alert in harness.notifier.sent}) == 3

@@ -75,9 +75,7 @@ def _consumer_supervisor(
 
 def _self_check_alert(runtime: jobs_runtime.JobsRuntime) -> Callable[[str], None]:
     def alert(text: str) -> None:
-        runtime.alert_owner(
-            AlertKind.SELF_CHECK_FAILED, text, idempotency_key=f"self-check-{uuid.uuid4().hex}"
-        )
+        runtime.running.service.self_check_failed(text)
 
     return alert
 

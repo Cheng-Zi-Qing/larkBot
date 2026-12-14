@@ -6,6 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from jobs.cards import describe_downtime
 from jobs.model import Alert, AlertKind, RunRecord, RunStatus, RunTrigger
 from jobs.policy import (
     OVERLAP_ALERT_INTERVAL,
@@ -112,7 +113,7 @@ def test_recovery_reports_how_long_the_job_was_down() -> None:
 
     assert alert.kind is AlertKind.RECOVERY
     first_failure_start = T0 + HOUR
-    assert str(run.finished_at - first_failure_start) in alert.text
+    assert alert.text.endswith(f"中断了 {describe_downtime(run.finished_at - first_failure_start)}")
 
 
 def test_recovery_is_silenced_by_on_recovery_false() -> None:

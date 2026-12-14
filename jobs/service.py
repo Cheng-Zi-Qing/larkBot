@@ -62,6 +62,7 @@ STALL_ALERTED_KEY = "stall_alerted"
 ENABLED_SINCE_KEY = "enabled_since"
 LAST_STARTUP_NOTICE_KEY = "last_startup_notice_at"
 SUPPRESSED_RESTARTS_KEY = "suppressed_restarts"
+LAST_SELF_CHECK_KEY = "last_self_check_failure"
 INTERRUPTED_KEY = "interrupted_runs"
 STARTUP_NOTICE_INTERVAL = timedelta(minutes=30)
 INTERRUPTED_ON_SHUTDOWN = "larkBot 退出时中断"
@@ -283,6 +284,21 @@ class JobsService:
             self._state.set(LAST_STARTUP_NOTICE_KEY, now.isoformat())
             self._state.set(SUPPRESSED_RESTARTS_KEY, "0")
             self._state.set(INTERRUPTED_KEY, json.dumps([]))
+
+    def self_check_failed(self, text: str) -> None:
+        now = self._clock.now()
+        last = _load_self_check(self._state.get(LAST_SELF_CHECK_KEY))
+        if last is not None and last[1] == text and now - last[0] < STARTUP_NOTICE_INTERVAL:
+            return
+        alert = Alert(
+            kind=AlertKind.SELF_CHECK_FAILED,
+            job_id=None,
+            text=text,
+            idempotency_key=f"self_check:{now.isoformat()}",
+        )
+        if self._send(alert):
+            record = {"at": now.isoformat(), "text": text}
+            self._state.set(LAST_SELF_CHECK_KEY, json.dumps(record, ensure_ascii=False))
 
     def report_invalid_config(self, error: Err) -> None:
         card = config_invalid_card(message=error.message, kept_previous=_kept_previous(error))
@@ -747,6 +763,16 @@ def _load_moments(text: str | None) -> dict[str, datetime]:
 
 def _load_list(text: str | None) -> list[str]:
     return [str(item) for item in json.loads(text)] if text else []
+
+
+def _load_self_check(raw: str | None) -> tuple[datetime, str] | None:
+    if not raw:
+        return None
+    try:
+        record = json.loads(raw)
+        return datetime.fromisoformat(str(record["at"])), str(record["text"])
+    except (ValueError, TypeError, KeyError):
+        return None
 
 
 def _parse_moment(text: str | None) -> datetime | None:

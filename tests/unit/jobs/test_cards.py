@@ -4,11 +4,13 @@ import json
 from datetime import timedelta
 from typing import Any
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from jobs.cards import (
     config_invalid_card,
+    describe_downtime,
     digest_card,
     failure_card,
     overlap_card,
@@ -95,7 +97,7 @@ def test_success_and_recovery_cards_are_green() -> None:
     assert header_of(success) == ("运行报告：Sync", "green")
     assert "synced 12 rows" in markdown_of(success)
     assert header_of(recovery) == ("已恢复：Sync", "green")
-    assert "2:00:00" in markdown_of(recovery)
+    assert "**中断时长** 2 小时" in markdown_of(recovery)
 
 
 def test_overlap_and_stall_cards_are_orange() -> None:
@@ -214,3 +216,18 @@ def test_a_huge_config_error_is_capped() -> None:
     card = config_invalid_card(message="x" * 100_000, kept_previous=True)
 
     assert len(json.dumps(card, ensure_ascii=False)) < 10_000
+
+
+@pytest.mark.parametrize(
+    ("downtime", "expected"),
+    [
+        (timedelta(seconds=59, microseconds=900), "不到 1 分钟"),
+        (timedelta(minutes=1), "1 分钟"),
+        (timedelta(hours=1, minutes=2, seconds=6, microseconds=549399), "1 小时 2 分钟"),
+        (timedelta(hours=2), "2 小时"),
+        (timedelta(days=1, minutes=5), "1 天 5 分钟"),
+        (timedelta(days=3, hours=4, minutes=59, seconds=59), "3 天 4 小时 59 分钟"),
+    ],
+)
+def test_downtime_reads_in_days_hours_and_minutes(downtime: timedelta, expected: str) -> None:
+    assert describe_downtime(downtime) == expected

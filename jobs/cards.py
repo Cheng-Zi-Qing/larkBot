@@ -21,6 +21,10 @@ TRUNCATED_NOTE = "\n\n（结果太长，只显示前一部分）"
 FENCE = "```"
 SPLIT_FENCE = "`\u200b`\u200b`"
 NO_JOBS_TEXT = "没有配置任何任务"
+LESS_THAN_A_MINUTE = "不到 1 分钟"
+SECONDS_PER_MINUTE = 60
+MINUTES_PER_HOUR = 60
+MINUTES_PER_DAY = 24 * 60
 MARKDOWN_ESCAPES = {
     char: f"&#{ord(char)};" for char in ("&", "<", ">", "*", "_", "~", "`", "[", "]", "#", "\\")
 }
@@ -89,13 +93,24 @@ def agent_result_card(*, job: JobSpec, run: RunRecord, timezone: str) -> Card:
     )
 
 
+def describe_downtime(downtime: timedelta) -> str:
+    minutes_total = int(downtime.total_seconds()) // SECONDS_PER_MINUTE
+    if minutes_total < 1:
+        return LESS_THAN_A_MINUTE
+    days, minutes_left = divmod(minutes_total, MINUTES_PER_DAY)
+    hours, minutes = divmod(minutes_left, MINUTES_PER_HOUR)
+    parts = [(days, "天"), (hours, "小时"), (minutes, "分钟")]
+    return " ".join(f"{count} {unit}" for count, unit in parts if count)
+
+
 def recovery_card(*, job: JobSpec, run: RunRecord, downtime: timedelta, timezone: str) -> Card:
     return build_card(
         title=f"已恢复：{job.name}",
         template="green",
         elements=[
             markdown_element(
-                f"**中断时长** {downtime}\n**恢复于** {format_local(run.finished_at, timezone)}"
+                f"**中断时长** {describe_downtime(downtime)}\n"
+                f"**恢复于** {format_local(run.finished_at, timezone)}"
             )
         ],
     )
