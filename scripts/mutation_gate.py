@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 MUTANTS_DIR = Path("mutants")
@@ -40,9 +41,18 @@ def module_score(meta_path: Path) -> tuple[int, int]:
     return killed, len(exit_codes)
 
 
-def main() -> int:
+def changed_modules(changed_paths: Sequence[str]) -> list[str]:
+    changed = set(changed_paths)
+    return [module for module in MODULES if module in changed]
+
+
+def mutant_pattern(module: str) -> str:
+    return module.removesuffix(".py").replace("/", ".") + ".*"
+
+
+def gate(modules: Sequence[str]) -> int:
     failing: list[str] = []
-    for module in MODULES:
+    for module in modules:
         killed, total = module_score(MUTANTS_DIR / f"{module}.meta")
         percent = 100 * killed / total
         sys.stdout.write(f"{module}: {killed}/{total} killed ({percent:.1f}%)\n")
@@ -54,5 +64,19 @@ def main() -> int:
     return 0
 
 
+def main(arguments: Sequence[str]) -> int:
+    match list(arguments):
+        case ["--pick"]:
+            lines = changed_modules(sys.stdin.read().split())
+        case ["--patterns", *modules]:
+            lines = [mutant_pattern(module) for module in modules]
+        case []:
+            return gate(MODULES)
+        case modules:
+            return gate(modules)
+    sys.stdout.write("".join(f"{line}\n" for line in lines))
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
