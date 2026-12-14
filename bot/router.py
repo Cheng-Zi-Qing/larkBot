@@ -182,6 +182,28 @@ def start_discussion(chat_id: str, content: str) -> None:
         _start(incoming, content, clear_history=True)
 
 
+def continue_chat(chat_id: str, content: str) -> None:
+    incoming = _Incoming(
+        request_id=f"req_{uuid.uuid4().hex[:12]}",
+        chat_id=chat_id,
+        sender_id=config.OWNER_OPEN_ID,
+        content=content,
+        message_id="",
+    )
+    with _chat_lock(chat_id), log_context.bound(request_id=incoming.request_id):
+        with _tasks_lock:
+            busy = chat_id in _active_tasks
+        if busy:
+            logger.info("bot.chat_continue_skipped chat_id=%s", chat_id)
+            return
+        _start(incoming, content, clear_history=False)
+
+
+def _in_discussion(chat_id: str) -> bool:
+    limits = tool_limits.installed()
+    return limits is not None and limits.for_turn(chat_id) is not None
+
+
 def _closed_discussion(incoming: _Incoming) -> bool:
     limits = tool_limits.installed()
     if limits is None:
@@ -226,7 +248,7 @@ def _route(incoming: _Incoming) -> None:
     if _plan_awaits_answer(incoming.chat_id):
         _answer_plan(incoming)
         return
-    _start(incoming, incoming.content, clear_history=True)
+    _start(incoming, incoming.content, clear_history=not _in_discussion(incoming.chat_id))
 
 
 def _is_duplicate(incoming: _Incoming, event_id: str) -> bool:
@@ -361,7 +383,7 @@ def _replace(incoming: _Incoming, active: _ChatTask) -> None:
         incoming.chat_id,
         f"⏹️ 已取消旧任务: {active.original_message[:TITLE_CHARS]}\n▶️ 开始新任务",
     )
-    _start(incoming, incoming.content, clear_history=True)
+    _start(incoming, incoming.content, clear_history=not _in_discussion(incoming.chat_id))
 
 
 _WHILE_RUNNING: dict[str, Callable[[_Incoming, _ChatTask], None]] = {

@@ -67,9 +67,13 @@ class ToolCallLike(Protocol):
 
 
 def classify_round(
-    tool_calls: Sequence[ToolCallLike], plan_state: PlanState, approved_calls: set[str]
+    tool_calls: Sequence[ToolCallLike],
+    plan_state: PlanState,
+    approved_calls: set[str],
+    *,
+    plan_required: bool = True,
 ) -> RoundType:
-    plan_is_new = not plan_state.is_confirmed()
+    plan_is_new = plan_required and not plan_state.is_confirmed()
     if plan_is_new and any(call.name == SUBMIT_PLAN for call in tool_calls):
         return RoundType.PLAN_SUBMIT
     if plan_is_new and _needs_a_plan_first(tool_calls, plan_state):

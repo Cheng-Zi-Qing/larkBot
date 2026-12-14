@@ -288,7 +288,9 @@ def _dispatch(
     if refused:
         _append_tool_results(state, refused)
         return None
-    disposition = classify_round(tool_calls, state.plan_state, state.approved_calls)
+    disposition = classify_round(
+        tool_calls, state.plan_state, state.approved_calls, plan_required=setup.limit is None
+    )
     if disposition is RoundType.PLAN_FIRST_BLOCK:
         _append_tool_results(state, build_plan_first_block_results(tool_calls))
         return None

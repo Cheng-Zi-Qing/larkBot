@@ -27,7 +27,6 @@ DISCUSSION_TOOLS = frozenset(
         "get_script",
         "propose_job_change",
         "propose_script",
-        "submit_plan",
     }
 )
 DISCUSSION_PURPOSE = "讨论修复"

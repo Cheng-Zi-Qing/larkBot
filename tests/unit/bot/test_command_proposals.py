@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from local_files.commands import CommandOutcome, CommandRequest
 from tests.unit.bot.test_job_control import CHAT, CODE, Rig, click, rig  # noqa: F401
 from tests.unit.jobs.test_interactive_cards import buttons_of, header_of, markdown_of
@@ -100,3 +102,42 @@ def test_the_model_sees_output_with_secrets_masked(rig: Rig, tmp_path: Path) -> 
 
     assert "abcdef123456" in markdown_of(rig.last_sent())
     assert rig.control.command_results().endswith("TOKEN=[已打码]\n")
+
+
+@pytest.mark.parametrize(
+    ("command", "exit_line"), [("echo hello", "退出码 0"), ("exit 3", "退出码 3")]
+)
+def test_the_chat_picks_up_once_the_command_finishes(
+    rig: Rig,  # noqa: F811
+    tmp_path: Path,
+    command: str,
+    exit_line: str,
+) -> None:
+    rig.control.propose_command(CHAT, request_in(tmp_path, command))
+    assert rig.continued == []
+
+    rig.control.answer(CHAT, f"确认 {CODE}")
+
+    [(chat_id, text)] = rig.continued
+    assert chat_id == CHAT
+    assert exit_line in text
+    assert "get_command_results" in text
+    assert "不要重复执行" in text
+
+
+def test_a_command_without_an_exit_code_says_so(rig: Rig, tmp_path: Path) -> None:  # noqa: F811
+    rig.control._run_command = lambda request: CommandOutcome(None, "超过 5 分钟没跑完，已停止")
+    rig.control.propose_command(CHAT, request_in(tmp_path))
+
+    rig.control.answer(CHAT, f"确认 {CODE}")
+
+    [(_, text)] = rig.continued
+    assert "没有正常结束" in text
+
+
+def test_a_cancelled_command_does_not_resume_the_chat(rig: Rig, tmp_path: Path) -> None:  # noqa: F811
+    rig.control.propose_command(CHAT, request_in(tmp_path))
+
+    rig.control.answer(CHAT, "取消")
+
+    assert rig.continued == []

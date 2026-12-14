@@ -51,6 +51,7 @@ class Rig:
     pending: PendingJobChanges
     diagnoses: dict[str, str] = field(default_factory=dict)
     discussions: list[tuple[str, str]] = field(default_factory=list)
+    continued: list[tuple[str, str]] = field(default_factory=list)
 
     def last_sent(self) -> Card:
         return self.channel.sent[-1][1]
@@ -81,6 +82,7 @@ def build_rig(*, scripts_root: Path | None = None) -> Rig:
 
     diagnoses: dict[str, str] = {}
     discussions: list[tuple[str, str]] = []
+    continued: list[tuple[str, str]] = []
     control = JobControl(
         service=harness.service,
         pending=pending,
@@ -94,8 +96,9 @@ def build_rig(*, scripts_root: Path | None = None) -> Rig:
         scripts=ScriptStore(scripts_root or Path(tempfile.mkdtemp(prefix="scripts-"))),
         diagnoses=diagnoses.get,
         start_discussion=lambda chat_id, text: discussions.append((chat_id, text)),
+        continue_chat=lambda chat_id, text: continued.append((chat_id, text)),
     )
-    return Rig(control, channel, harness, pending, diagnoses, discussions)
+    return Rig(control, channel, harness, pending, diagnoses, discussions, continued)
 
 
 def click(value: dict[str, str], *, event_id: str = "ev-1", operator_id: str = OWNER) -> CardAction:
