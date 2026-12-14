@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import importlib
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +38,7 @@ from agent.tool_limits import installed as installed_limits
 from hooks import HookContext
 from local_files.policy import LocalAccess
 from shared import cancellation
+from shared.lark_cli import cli_literal_inputs
 from tools import get_tool_definitions
 
 hist = importlib.import_module("agent.history")
@@ -106,6 +107,14 @@ class RunState:
     approved_calls: set[str]
     fail_counts: dict[str, int] = field(default_factory=dict)
     callbacks: Callbacks = NO_CALLBACKS
+    keeps_memory: bool = True
+
+
+@dataclass(frozen=True)
+class LiteralCall:
+    id: str
+    name: str
+    input: Mapping[str, Any]
 
 
 @dataclass(frozen=True)
@@ -132,7 +141,8 @@ def run(
     messages = hist.load_or_restore(chat_id, session_id, rotated)
     hooks.fire("before_agent", HookContext(request_id=request_id, messages=messages))
     messages.append({"role": "user", "content": user_message})
-    memory.persist_message(session_id, "user", user_message)
+    if _limit_for(chat_id) is None:
+        memory.persist_message(session_id, "user", user_message)
     turn = Turn(request_id, chat_id, sender_id, session_id, user_message)
     callbacks = Callbacks(on_progress, on_plan, cancel_event)
     try:
@@ -179,6 +189,7 @@ def _agent_loop(turn: Turn, messages: list[Message], callbacks: Callbacks) -> st
 def _agent_rounds(turn: Turn, messages: list[Message], callbacks: Callbacks = NO_CALLBACKS) -> str:
     plan_state = PlanState()
     plan_state.restore(turn.chat_id)
+    setup = _round_setup(turn)
     state = RunState(
         turn=turn,
         client=llm.get_client(),
@@ -186,8 +197,8 @@ def _agent_rounds(turn: Turn, messages: list[Message], callbacks: Callbacks = NO
         plan_state=plan_state,
         approved_calls=set(plan_state.approved_calls),
         callbacks=callbacks,
+        keeps_memory=setup.limit is None,
     )
-    setup = _round_setup(turn)
     for round_index in range(config.MAX_AGENT_ROUNDS):
         if callbacks.cancel_event is not None and callbacks.cancel_event.is_set():
             raise _CancelledError
@@ -207,12 +218,21 @@ def _agent_rounds(turn: Turn, messages: list[Message], callbacks: Callbacks = NO
     return _rounds_exceeded(state)
 
 
+def _limit_for(chat_id: str) -> ToolLimit | None:
+    limits = installed_limits()
+    return limits.for_turn(chat_id) if limits is not None else None
+
+
+def _persist(state: RunState, role: str, content: Any) -> None:
+    if state.keeps_memory:
+        memory.persist_message(state.turn.session_id, role, content)
+
+
 def _round_setup(turn: Turn) -> RoundSetup:
     persona = personas.current_persona()
     matched = workflows.match(turn.user_message, persona.key)
     context = workflows.build_workflow_context(matched, turn.user_message) if matched else ""
-    limits = installed_limits()
-    limit = limits.for_turn(turn.chat_id) if limits is not None else None
+    limit = _limit_for(turn.chat_id)
     schemas = [
         schema
         for schema in get_tool_definitions(persona)
@@ -230,7 +250,7 @@ def _round_setup(turn: Turn) -> RoundSetup:
 def _remember_assistant(state: RunState, response: Any) -> None:
     message = state.client.build_assistant_message(response)
     state.messages.append(message)
-    memory.persist_message(state.turn.session_id, "assistant", message.get("content", ""))
+    _persist(state, "assistant", message.get("content", ""))
 
 
 def _finish(state: RunState, response: Any) -> str:
@@ -403,7 +423,7 @@ def _run_tools(state: RunState, tool_calls: Sequence[ToolCallLike]) -> ExecResul
         turn.request_id,
         turn.chat_id,
         turn.sender_id,
-        list(tool_calls),
+        [LiteralCall(call.id, call.name, cli_literal_inputs(call.input)) for call in tool_calls],
         state.approved_calls,
         state.messages,
         state.fail_counts,
@@ -419,13 +439,11 @@ def _run_tools(state: RunState, tool_calls: Sequence[ToolCallLike]) -> ExecResul
 
 def _say(state: RunState, text: str) -> None:
     state.messages.append({"role": "assistant", "content": text})
-    memory.persist_message(state.turn.session_id, "assistant", text)
+    _persist(state, "assistant", text)
 
 
 def _append_tool_results(state: RunState, tool_use_results: list[ToolResultBlock]) -> None:
     built = state.client.build_tool_results(tool_use_results)
     for message in built if isinstance(built, list) else [built]:
         state.messages.append(message)
-        memory.persist_message(
-            state.turn.session_id, message.get("role", "user"), message.get("content", "")
-        )
+        _persist(state, message.get("role", "user"), message.get("content", ""))
