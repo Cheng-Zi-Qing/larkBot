@@ -1,6 +1,6 @@
 [project]
 name = "larkbot"
-version = "0.21.6"
+version = "0.21.7"
 description = "Owner-only Feishu assistant and scheduled-job manager built on lark-cli"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -109,7 +109,6 @@ exclude = ["^logs/", "^data/", "^run/", "^mutants/", "^\\.venv/"]
 [[tool.mypy.overrides]]
 module = [
     "agent.executor",
-    "agent.history",
     "agent.planner",
     "agent.progress",
     "bot.__main__",

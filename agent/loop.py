@@ -51,6 +51,8 @@ type PlanCallback = Callable[..., None]
 
 END_TURN = "end_turn"
 TOOL_USE = "tool_use"
+COMPACT_AT_TOKENS = 150_000
+KEEP_TOKENS = 40_000
 FALLBACK_REPLY = "抱歉，处理遇到问题，请稍后重试。"
 ROUNDS_EXCEEDED_REPLY = "处理轮数超限，请简化你的请求。"
 CONTENT_BLOCKED_MARKERS = ("content-blocked", "content_blocked")
@@ -142,8 +144,8 @@ def run(
     session_id = memory.get_current_session_id()
     messages = conversation.compacted(
         hist.load_or_restore(chat_id, session_id, False),
-        max_messages=config.MAX_HISTORY,
-        keep=config.MAX_HISTORY // 2,
+        compact_at_tokens=COMPACT_AT_TOKENS,
+        keep_tokens=KEEP_TOKENS,
         summarize=compaction.summarize,
     )
     hooks.fire("before_agent", HookContext(request_id=request_id, messages=messages))

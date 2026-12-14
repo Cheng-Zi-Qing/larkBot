@@ -569,7 +569,8 @@ def test_each_round_caches_the_conversation_so_far(monkeypatch: pytest.MonkeyPat
 def test_a_long_conversation_is_compacted_before_the_next_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(config, "MAX_HISTORY", 4)
+    monkeypatch.setattr(loop, "COMPACT_AT_TOKENS", 1)
+    monkeypatch.setattr(loop, "KEEP_TOKENS", 1)
     old = [
         {"role": "user", "content": "读周报"},
         {"role": "assistant", "content": [{"type": "text", "text": "要点是 A"}]},
