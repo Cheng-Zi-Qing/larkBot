@@ -145,7 +145,7 @@ tests/fakes/    端口的内存 fake（时钟、历史、通知、runner、任�
 | `bot.consumer_exited` | consumer 的输出结束了（带退出码），接着会重启 |
 | `bot.consumer_restarting` | 等多久后重启 consumer（1 秒起翻倍，最长 60 秒；连续跑满 5 分钟后重新从 1 秒算），以及 10 分钟内退出了几次 |
 | `bot.consumer_restart_failed` | 重启 consumer 失败（30 秒内没就绪等），按更长的间隔再试 |
-| `bot.self_check_passed`、`bot.self_check_failed`、`bot.self_check_crashed` | 启动自检的结果：lark-cli 的 bot 和 user 身份、LLM 能不能调通；失败的项合成一条提醒发给你 |
+| `bot.self_check_passed`、`bot.self_check_failed`、`bot.self_check_crashed` | 启动自检的结果：lark-cli 的 bot 和 user 身份、LLM 能不能调通；失败的项合成一条提醒发给你；30 分钟内反复重启、内容又一样时只发一次 |
 | `bot.owner_alert_skipped`、`bot.owner_alert_failed` | 给你发 consumer 重启或自检提醒时没有 notifier，或发送失败 |
 | `hooks.hook_failed`、`hooks.custom_loaded`、`hooks.custom_load_failed` | hook 执行出错、自定义 hook 加载成功或失败 |
 

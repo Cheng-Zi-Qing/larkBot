@@ -164,7 +164,7 @@ def _success_alerts(
             _run_alert(
                 AlertKind.RECOVERY,
                 run,
-                text=f"已恢复：{job.name} 中断了 {downtime}",
+                text=f"已恢复：{job.name} 中断了 {cards.describe_downtime(downtime)}",
                 card=cards.recovery_card(job=job, run=run, downtime=downtime, timezone=timezone),
             )
         )
