@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
 Message = dict[str, Any]
 TOOL_USE = "tool_use"
+CHARS_PER_TOKEN = 2
 SUMMARY_HEADING = "[前面对话的摘要]"
 SUMMARY_ACK = "好，我记着这些，接着往下说。"
 
@@ -12,16 +14,17 @@ SUMMARY_ACK = "好，我记着这些，接着往下说。"
 def compacted(
     messages: Sequence[Message],
     *,
-    max_messages: int,
-    keep: int,
+    compact_at_tokens: int,
+    keep_tokens: int,
     summarize: Callable[[list[Message]], str | None],
 ) -> list[Message]:
     answered = _answered(messages)
-    if len(answered) <= max_messages:
-        return resumable(answered, max_messages=max_messages)
-    cut = _recent_question(answered, len(answered) - keep)
+    sizes = [_message_tokens(message) for message in answered]
+    if sum(sizes) <= compact_at_tokens:
+        return resumable(answered, max_messages=len(answered))
+    cut = _recent_question(answered, _tail_start(sizes, keep_tokens))
     if cut is None:
-        return resumable(answered, max_messages=max_messages)
+        return resumable(answered, max_messages=len(answered))
     summary = summarize(answered[:cut]) if cut else None
     recent = answered[cut:]
     if not summary:
@@ -31,6 +34,24 @@ def compacted(
         {"role": "assistant", "content": SUMMARY_ACK},
         *recent,
     ]
+
+
+def estimated_tokens(messages: Sequence[Message]) -> int:
+    return sum(_message_tokens(message) for message in messages)
+
+
+def _message_tokens(message: Message) -> int:
+    size = len(json.dumps(message, ensure_ascii=False, default=str))
+    return -(-size // CHARS_PER_TOKEN)
+
+
+def _tail_start(sizes: Sequence[int], keep_tokens: int) -> int:
+    kept = 0
+    for index in range(len(sizes) - 1, -1, -1):
+        kept += sizes[index]
+        if kept >= keep_tokens:
+            return index
+    return 0
 
 
 def resumable(messages: Sequence[Message], *, max_messages: int) -> list[Message]:

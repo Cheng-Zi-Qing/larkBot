@@ -7,7 +7,13 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from agent.conversation import SUMMARY_ACK, SUMMARY_HEADING, compacted, resumable
+from agent.conversation import (
+    SUMMARY_ACK,
+    SUMMARY_HEADING,
+    compacted,
+    estimated_tokens,
+    resumable,
+)
 
 Message = dict[str, Any]
 
@@ -114,7 +120,12 @@ def test_a_short_conversation_is_not_compacted() -> None:
     messages = [ask("一"), say("好"), call("t1")]
     summaries: list[list[Message]] = []
 
-    kept = compacted(messages, max_messages=10, keep=4, summarize=summaries.append)
+    kept = compacted(
+        messages,
+        compact_at_tokens=estimated_tokens(messages),
+        keep_tokens=1,
+        summarize=summaries.append,
+    )
 
     assert kept == messages[:2]
     assert summaries == []
@@ -129,7 +140,12 @@ def test_a_long_conversation_keeps_the_recent_turns_and_a_summary_of_the_rest() 
         seen.append(messages)
         return "读过周报，要点是 A"
 
-    kept = compacted([*old, *recent], max_messages=5, keep=2, summarize=summarize)
+    kept = compacted(
+        [*old, *recent],
+        compact_at_tokens=estimated_tokens([*old, *recent]) - 1,
+        keep_tokens=estimated_tokens(recent),
+        summarize=summarize,
+    )
 
     assert seen == [old]
     assert kept == [
@@ -143,7 +159,12 @@ def test_without_a_summary_the_old_turns_are_dropped() -> None:
     old = [ask("读周报"), say("要点是 A")]
     recent = [ask("改标题"), say("改好了")]
 
-    kept = compacted([*old, *recent], max_messages=3, keep=2, summarize=lambda _: None)
+    kept = compacted(
+        [*old, *recent],
+        compact_at_tokens=1,
+        keep_tokens=estimated_tokens(recent),
+        summarize=lambda _: None,
+    )
 
     assert kept == recent
 
@@ -156,17 +177,24 @@ def test_one_long_tool_turn_is_kept_from_its_question() -> None:
         seen.append(messages)
         return "打过招呼"
 
-    kept = compacted([ask("早"), say("早"), *turn], max_messages=4, keep=2, summarize=summarize)
+    kept = compacted(
+        [ask("早"), say("早"), *turn],
+        compact_at_tokens=1,
+        keep_tokens=estimated_tokens(turn[-2:]),
+        summarize=summarize,
+    )
 
     assert seen == [[ask("早"), say("早")]]
     assert kept[2:] == turn
 
 
-@given(turns, st.integers(min_value=1, max_value=30), st.integers(min_value=1, max_value=30))
+@given(turns, st.integers(min_value=0, max_value=400), st.integers(min_value=0, max_value=400))
 def test_a_compacted_conversation_is_well_formed(
-    messages: list[Message], max_messages: int, keep: int
+    messages: list[Message], compact_at: int, keep: int
 ) -> None:
-    kept = compacted(messages, max_messages=max_messages, keep=keep, summarize=lambda _: "摘要")
+    kept = compacted(
+        messages, compact_at_tokens=compact_at, keep_tokens=keep, summarize=lambda _: "摘要"
+    )
 
     if kept:
         assert kept[0]["role"] == "user"
@@ -176,3 +204,24 @@ def test_a_compacted_conversation_is_well_formed(
     for index, message in enumerate(body):
         if message["role"] == "assistant" and message["content"][0]["type"] == "tool_use":
             assert body[index + 1]["content"][0]["tool_use_id"] == message["content"][0]["id"]
+
+
+def test_a_message_is_counted_by_its_size() -> None:
+    short, long = ask("一"), ask("一" * 200)
+
+    assert 0 < estimated_tokens([short]) < estimated_tokens([long])
+    assert estimated_tokens([short, long]) == estimated_tokens([short]) + estimated_tokens([long])
+    assert estimated_tokens([]) == 0
+
+
+def test_a_conversation_under_the_budget_keeps_every_turn() -> None:
+    messages = [ask(str(index)) for index in range(300)]
+
+    kept = compacted(
+        messages,
+        compact_at_tokens=estimated_tokens(messages),
+        keep_tokens=1,
+        summarize=lambda _: "摘要",
+    )
+
+    assert kept == messages

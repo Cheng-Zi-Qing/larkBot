@@ -2,62 +2,45 @@ from __future__ import annotations
 
 import threading
 from collections import defaultdict
+from typing import Any
 
-import config
 import memory
 
-history: dict[str, list[dict]] = defaultdict(list)
+Message = dict[str, Any]
+
+history: dict[str, list[Message]] = defaultdict(list)
 _history_lock = threading.Lock()
 
 
-def trim(chat_id: str):
-    msgs = history[chat_id]
-    if len(msgs) > config.MAX_HISTORY * 2:
-        history[chat_id] = msgs[-(config.MAX_HISTORY * 2) :]
-
-
-def sanitize_messages(messages: list[dict]) -> list[dict]:
-    """Strip tool_use/tool_result blocks from restored history.
-
-    Serialized SDK objects rarely round-trip cleanly, and an orphaned
-    tool_use without its matching tool_result causes a 400 from the API.
-    Keeping only text blocks is safe — the LLM loses tool context from
-    prior turns but can still continue the conversation.
-    """
-    clean: list[dict] = []
-    for msg in messages:
-        role = msg.get("role", "")
-        content = msg.get("content", "")
-
-        if role == "assistant" and isinstance(content, list):
-            text_blocks = [
-                b
-                for b in content
-                if isinstance(b, dict) and b.get("type") == "text" and b.get("text")
-            ]
-            if text_blocks:
-                clean.append({"role": "assistant", "content": text_blocks})
-            elif any(isinstance(b, dict) and b.get("type") == "text" for b in content):
-                pass
-            else:
-                continue
-
-        elif role == "user" and isinstance(content, list):
-            has_tool_result = any(
-                isinstance(b, dict) and b.get("type") == "tool_result" for b in content
-            )
-            if has_tool_result:
-                continue
-            clean.append(msg)
-
-        elif role in ("user", "assistant"):
-            clean.append(msg)
-
+def sanitize_messages(messages: list[Message]) -> list[Message]:
+    clean: list[Message] = []
+    for message in messages:
+        kept = _words_of(message)
+        if kept is not None:
+            clean.append(kept)
     return clean
 
 
-def load_or_restore(chat_id: str, session_id: str, rotated: bool) -> list[dict]:
-    """Load conversation history, handling session rotation."""
+def _words_of(message: Message) -> Message | None:
+    role = message.get("role", "")
+    content = message.get("content", "")
+    if role == "assistant" and isinstance(content, list):
+        words = [block for block in content if _is_text(block) and block.get("text")]
+        return {"role": "assistant", "content": words} if words else None
+    if role == "user" and isinstance(content, list):
+        return None if any(_is_tool_result(block) for block in content) else message
+    return message if role in ("user", "assistant") else None
+
+
+def _is_text(block: object) -> bool:
+    return isinstance(block, dict) and block.get("type") == "text"
+
+
+def _is_tool_result(block: object) -> bool:
+    return isinstance(block, dict) and block.get("type") == "tool_result"
+
+
+def load_or_restore(chat_id: str, session_id: str, rotated: bool) -> list[Message]:
     with _history_lock:
         if rotated:
             history[chat_id] = []
@@ -66,14 +49,11 @@ def load_or_restore(chat_id: str, session_id: str, rotated: bool) -> list[dict]:
         return list(history.get(chat_id, []))
 
 
-def save(chat_id: str, messages: list[dict]):
-    """Persist messages and trim history."""
+def save(chat_id: str, messages: list[Message]) -> None:
     with _history_lock:
         history[chat_id] = messages
-        trim(chat_id)
 
 
-def clear(chat_id: str):
-    """Clear history for a chat (used on BadRequest retry)."""
+def clear(chat_id: str) -> None:
     with _history_lock:
         history[chat_id] = []
