@@ -4,6 +4,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from agent.approvals import call_signature
+from shared.lark_cli import ZERO_WIDTH_SPACE
 
 values = st.recursive(
     st.none() | st.booleans() | st.integers() | st.text(max_size=10),
@@ -41,4 +42,12 @@ def test_another_recipient_is_another_call() -> None:
 def test_the_same_arguments_for_another_tool_are_another_call() -> None:
     assert call_signature("create_doc", {"title": "x"}) != call_signature(
         "edit_doc", {"title": "x"}
+    )
+
+
+def test_a_literal_marker_does_not_change_the_signature() -> None:
+    marked = {"text": f"{ZERO_WIDTH_SPACE}@.env"}
+
+    assert call_signature("send_message", marked) == call_signature(
+        "send_message", {"text": "@.env"}
     )

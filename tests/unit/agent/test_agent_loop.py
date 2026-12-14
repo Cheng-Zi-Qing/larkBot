@@ -25,6 +25,7 @@ from agent.planner import (
 from agent.tool_limits import ChatToolLimits
 from llm import LLMResponse, ToolCall
 from local_files.policy import LocalAccess
+from shared.lark_cli import ZERO_WIDTH_SPACE
 from tests.unit.agent.test_persona_binding import ScriptedClient
 from tools import ToolResult
 
@@ -438,3 +439,47 @@ def test_an_upload_waits_for_the_owner_and_runs_once(uploads: Path) -> None:
 
     assert [call.args[1] for call in again.execute_tool.call_args_list] == ["doc_insert_media"]
     assert again.reply.startswith("⚠️ 即将执行: 修改 — 插入媒体")
+
+
+def test_a_chat_call_never_hands_lark_cli_a_file_reference() -> None:
+    message = {"chat_id": "oc_1", "text": "@.env"}
+    plan = PlanState(steps=["发消息"], confirmed=True, total_steps=1)
+    plan.approved_calls = [call_signature("send_message", message)]
+    keep_plan(plan)
+    client = ScriptedClient(tools_round(("send_message", message)), answer("发了"))
+
+    run = run_rounds(client)
+
+    assert run.reply == "发了"
+    assert run.execute_tool.call_args.args[1:3] == (
+        "send_message",
+        {"chat_id": "oc_1", "text": f"{ZERO_WIDTH_SPACE}@.env"},
+    )
+
+
+def test_a_discussion_keeps_nothing_in_the_session_store(discussing: ChatToolLimits) -> None:
+    client = ScriptedClient(tools_round(("local_read", {"path": "~/x"})), answer("读到了"))
+
+    run = run_rounds(client)
+
+    assert run.reply == "读到了"
+    run.memory.persist_message.assert_not_called()
+
+
+@pytest.mark.parametrize(("limited", "saved"), [(True, 0), (False, 2)])
+def test_only_turns_outside_a_discussion_reach_the_session_store(
+    discussing: ChatToolLimits, limited: bool, saved: int
+) -> None:
+    if not limited:
+        discussing.lift(CHAT)
+    with (
+        patch("agent.loop.llm.get_client", return_value=ScriptedClient(answer("好"))),
+        patch("agent.loop.memory") as memory,
+        patch("agent.loop.hist") as hist,
+        patch("agent.loop.logger"),
+    ):
+        hist.load_or_restore.return_value = []
+        reply = loop.run("req", CHAT, "这个任务怎么修", sender_id="ou_owner")
+
+    assert reply == "好"
+    assert memory.persist_message.call_count == saved

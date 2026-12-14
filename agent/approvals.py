@@ -4,6 +4,8 @@ import hashlib
 import json
 from collections.abc import Mapping
 
+from shared.lark_cli import ZERO_WIDTH_SPACE
+
 SIGNATURE_HEX_CHARS = 16
 
 
@@ -15,7 +17,7 @@ def call_signature(tool_name: str, tool_input: Mapping[str, object]) -> str:
 
 def _normalized(value: object) -> object:
     if isinstance(value, str):
-        return value.strip()
+        return value.strip().removeprefix(ZERO_WIDTH_SPACE)
     if isinstance(value, Mapping):
         return {str(key): _normalized(item) for key, item in value.items()}
     if isinstance(value, list | tuple):
