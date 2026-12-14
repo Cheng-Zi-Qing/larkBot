@@ -119,3 +119,22 @@ def test_roots_outside_home_give_nothing() -> None:
 
     assert refusal is not None
     assert refusal.code == "local.outside_roots"
+
+
+@pytest.mark.parametrize(
+    ("path", "points_at_tools"),
+    [
+        (PROJECT / "data" / "jobs.yaml", True),
+        (PROJECT / ".env", True),
+        (HOME / ".ssh" / "config", False),
+    ],
+)
+def test_a_refusal_of_larkbot_s_own_data_names_the_tools_to_use(
+    path: Path, points_at_tools: bool
+) -> None:
+    refusal = ACCESS.refusal(path)
+
+    assert refusal is not None
+    assert refusal.message.startswith(f"{path} 可能有密钥或登录凭据，不能读")
+    assert ("list_jobs" in refusal.message) is points_at_tools
+    assert ("get_job_runs" in refusal.message) is points_at_tools

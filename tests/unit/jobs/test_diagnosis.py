@@ -7,6 +7,7 @@ from jobs.diagnosis import (
     DATA_NOTICE,
     DIAGNOSIS_MAX_CHARS,
     DISCUSS_OPERATION,
+    EMPTY_OUTPUT_HINT,
     NO_DIAGNOSIS,
     NO_OUTPUT,
     PROMPT_OUTPUT_CHARS,
@@ -18,7 +19,7 @@ from jobs.diagnosis import (
     fit_diagnosis,
     run_detail_text,
 )
-from jobs.model import AlertKind, RunStatus
+from jobs.model import AlertKind, RunRecord, RunStatus
 from local_files.redact import REDACTED
 from tests.builders import build_job, build_run, build_shell_job
 from tests.unit.jobs.test_interactive_cards import buttons_of, header_of, markdown_of
@@ -180,3 +181,22 @@ def test_the_card_json_keeps_chinese_readable() -> None:
 
     assert alert.card_json is not None
     assert "失败诊断：同步数据" in alert.card_json
+
+
+def test_an_empty_output_points_at_the_script_s_own_log() -> None:
+    silent = build_run(output_tail="")
+    noisy = build_run(output_tail="fatal: timeout")
+
+    def prompt_for(run: RunRecord) -> str:
+        return diagnosis_prompt(
+            build_job(), run, script_dir=Path("/s"), script_names=[], timezone=TZ
+        )
+
+    def detail_for(run: RunRecord) -> str:
+        return run_detail_text(JOB, run, diagnosis=None, timezone=TZ)
+
+    assert f"```\n{NO_OUTPUT}\n```\n\n{EMPTY_OUTPUT_HINT}\n\n**bot 为" in prompt_for(silent)
+    assert f"```\n{NO_OUTPUT}\n```\n{EMPTY_OUTPUT_HINT}\n自动诊断" in detail_for(silent)
+    assert EMPTY_OUTPUT_HINT not in prompt_for(noisy)
+    assert EMPTY_OUTPUT_HINT not in detail_for(noisy)
+    assert "日志" in EMPTY_OUTPUT_HINT
