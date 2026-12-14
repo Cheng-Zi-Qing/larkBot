@@ -60,6 +60,8 @@ PLAN_DOC_FOOTER = "📄 计划和结果已记入[执行记录]({url})"
 ROUTING_HINT = "💡 这类问题交给「{name}」可能更好，说「切换到{name}」就行"
 PERSONA_SWITCHED_REPLY = "已切换为：{name}"
 END_DISCUSSION_WORDS = ("结束讨论", "退出讨论")
+NEW_CONVERSATION_WORDS = ("新对话", "开个新对话", "开始新对话", "清空对话")
+NEW_CONVERSATION_REPLY = "好，前面的对话不再带着，从下一句话开始是新对话。"
 DISCUSSION_ENDED_REPLY = "已结束讨论修复，讨论里还没确认的计划作废，从下一句话起恢复全部工具。"
 DISCUSSION_LAPSED_REPLY = (
     "讨论修复已经超过 30 分钟没有动静，自动结束了，讨论里还没确认的计划作废。"
@@ -199,9 +201,13 @@ def continue_chat(chat_id: str, content: str) -> None:
         _start(incoming, content, clear_history=False)
 
 
-def _in_discussion(chat_id: str) -> bool:
-    limits = tool_limits.installed()
-    return limits is not None and limits.for_turn(chat_id) is not None
+def _started_over(incoming: _Incoming) -> bool:
+    if incoming.content.strip() not in NEW_CONVERSATION_WORDS:
+        return False
+    agent.history.pop(incoming.chat_id, None)
+    logger.info("bot.conversation_reset chat_id=%s", incoming.chat_id)
+    send_reply(incoming.chat_id, NEW_CONVERSATION_REPLY)
+    return True
 
 
 def _closed_discussion(incoming: _Incoming) -> bool:
@@ -241,6 +247,8 @@ def _route(incoming: _Incoming) -> None:
         return
     if _closed_discussion(incoming):
         return
+    if _started_over(incoming):
+        return
     if _switched_persona(incoming):
         return
     if _handled_while_running(incoming):
@@ -248,7 +256,7 @@ def _route(incoming: _Incoming) -> None:
     if _plan_awaits_answer(incoming.chat_id):
         _answer_plan(incoming)
         return
-    _start(incoming, incoming.content, clear_history=not _in_discussion(incoming.chat_id))
+    _start(incoming, incoming.content, clear_history=False)
 
 
 def _is_duplicate(incoming: _Incoming, event_id: str) -> bool:
@@ -383,7 +391,7 @@ def _replace(incoming: _Incoming, active: _ChatTask) -> None:
         incoming.chat_id,
         f"⏹️ 已取消旧任务: {active.original_message[:TITLE_CHARS]}\n▶️ 开始新任务",
     )
-    _start(incoming, incoming.content, clear_history=not _in_discussion(incoming.chat_id))
+    _start(incoming, incoming.content, clear_history=False)
 
 
 _WHILE_RUNNING: dict[str, Callable[[_Incoming, _ChatTask], None]] = {
