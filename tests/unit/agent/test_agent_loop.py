@@ -11,6 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import bot
+import config
 import personas
 from agent import loop, tool_limits
 from agent.approvals import call_signature
@@ -44,6 +45,11 @@ def clean_state() -> Iterator[None]:
     with _plans_lock:
         _persisted_plans.clear()
     personas.switch(personas.DEFAULT_KEY)
+
+
+@pytest.fixture(autouse=True)
+def no_prompt_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "LLM_PROMPT_CACHE", False)
 
 
 def tools_round(*calls: tuple[str, dict[str, Any]]) -> LLMResponse:
@@ -503,3 +509,88 @@ def test_a_discussion_acts_without_a_plan(discussing: ChatToolLimits) -> None:
         "run_command",
     ]
     assert "submit_plan" not in client.tool_names[0]
+
+
+class MessageRecordingClient(ScriptedClient):
+    def __init__(self, *responses: LLMResponse) -> None:
+        super().__init__(*responses)
+        self.sent: list[list[dict[str, Any]]] = []
+
+    def chat(self, **request: Any) -> LLMResponse:
+        self.sent.append(list(request["messages"]))
+        return super().chat(**request)
+
+
+@pytest.mark.parametrize("rotated", [True, False])
+def test_a_new_message_continues_the_conversation_without_a_dangling_call(
+    rotated: bool,
+) -> None:
+    earlier = [
+        {"role": "user", "content": "读一下周报"},
+        {"role": "assistant", "content": [{"type": "text", "text": "读完了，要点是…"}]},
+        {"role": "user", "content": "改一下标题"},
+        {"role": "assistant", "content": [{"type": "tool_use", "id": "t9", "name": "x"}]},
+    ]
+    client = MessageRecordingClient(answer("好"))
+    with (
+        patch("agent.loop.llm.get_client", return_value=client),
+        patch("agent.loop.memory") as memory,
+        patch("agent.loop.hist") as hist,
+        patch("agent.loop.logger"),
+    ):
+        memory.check_session_boundary.return_value = rotated
+        hist.load_or_restore.return_value = earlier
+        reply = loop.run("req", CHAT, "刚才那份周报的第二点再展开说说", sender_id="ou_owner")
+
+    assert reply == "好"
+    assert hist.load_or_restore.call_args.args[2] is False
+    assert client.sent[0] == [
+        *earlier[:3],
+        {"role": "user", "content": "刚才那份周报的第二点再展开说说"},
+    ]
+
+
+def test_each_round_caches_the_conversation_so_far(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "LLM_PROVIDER", "anthropic")
+    monkeypatch.setattr(config, "LLM_PROMPT_CACHE", True)
+    monkeypatch.setattr(config, "LLM_MODEL", "claude-opus-5-5")
+    client = MessageRecordingClient(tools_round(("read_doc", {"doc": "x"})), answer("好"))
+
+    run = run_rounds(client, message="读一下", messages=[{"role": "user", "content": "读一下"}])
+
+    first, second = client.sent
+    assert first[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert second[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+    assert "cache_control" not in str(second[:-1])
+    saved = run.hist.save.call_args.args[1]
+    assert "cache_control" not in str(saved)
+
+
+def test_a_long_conversation_is_compacted_before_the_next_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(config, "MAX_HISTORY", 4)
+    old = [
+        {"role": "user", "content": "读周报"},
+        {"role": "assistant", "content": [{"type": "text", "text": "要点是 A"}]},
+        {"role": "user", "content": "再读月报"},
+        {"role": "assistant", "content": [{"type": "text", "text": "要点是 B"}]},
+    ]
+    recent = [
+        {"role": "user", "content": "改标题"},
+        {"role": "assistant", "content": [{"type": "text", "text": "改好了"}]},
+    ]
+    client = MessageRecordingClient(answer("好"))
+    with (
+        patch("agent.loop.llm.get_client", return_value=client),
+        patch("agent.loop.memory"),
+        patch("agent.loop.hist") as hist,
+        patch("agent.loop.logger"),
+        patch("agent.loop.compaction.summarize", return_value="读过周报和月报") as summarize,
+    ):
+        hist.load_or_restore.return_value = [*old, *recent]
+        loop.run("req", CHAT, "再看一眼", sender_id="ou_owner")
+
+    summarize.assert_called_once_with(old)
+    assert client.sent[0][0]["content"].endswith("读过周报和月报")
+    assert client.sent[0][2:] == [*recent, {"role": "user", "content": "再看一眼"}]

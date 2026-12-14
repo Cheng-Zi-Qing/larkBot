@@ -149,7 +149,7 @@ def test_ending_a_discussion_drops_its_plan_and_history(clock: Clock) -> None:
 
     reply.assert_any_call(CHAT, router.DISCUSSION_ENDED_REPLY)
     assert not awaits_answer(CHAT)
-    assert run.call_args.kwargs["clear_history"] is True
+    assert run.call_args.kwargs["clear_history"] is False
     assert CHAT not in agent.history
 
 
@@ -176,21 +176,33 @@ def test_a_lapsed_discussion_without_a_plan_lets_the_message_through(clock: Cloc
         send("今天天气", "m7")
 
     assert run.call_args.kwargs["content"] == "今天天气"
-    assert run.call_args.kwargs["clear_history"] is True
+    assert run.call_args.kwargs["clear_history"] is False
     assert CHAT not in agent.history
     assert limits.for_turn(CHAT) is None
 
 
-@pytest.mark.parametrize(("discussing", "clears"), [(True, False), (False, True)])
-def test_a_follow_up_keeps_the_conversation_only_during_a_discussion(
-    limits: ChatToolLimits, discussing: bool, clears: bool
-) -> None:
+@pytest.mark.parametrize("discussing", [True, False])
+def test_a_follow_up_keeps_the_conversation(limits: ChatToolLimits, discussing: bool) -> None:
     if discussing:
         limits.impose(CHAT, DISCUSSION_TOOLS, purpose="讨论修复")
     with patch.object(router, "_run_task") as run:
         send("那退出码 128 是什么原因", "m-follow")
 
-    assert run.call_args.kwargs["clear_history"] is clears
+    assert run.call_args.kwargs["clear_history"] is False
+
+
+@pytest.mark.parametrize("words", ["新对话", " 开个新对话 ", "清空对话"])
+def test_asking_for_a_new_conversation_forgets_the_old_one(
+    limits: ChatToolLimits, words: str
+) -> None:
+    agent.history[CHAT] = [{"role": "user", "content": "旧话题"}]
+    reply = MagicMock()
+    with patch.object(router, "_run_task") as run, patch.object(router, "send_reply", reply):
+        send(words, "m-new")
+
+    run.assert_not_called()
+    assert CHAT not in agent.history
+    reply.assert_called_once_with(CHAT, router.NEW_CONVERSATION_REPLY)
 
 
 def test_continuing_a_chat_runs_an_owner_turn_on_the_same_conversation(

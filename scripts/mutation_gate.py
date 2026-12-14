@@ -24,6 +24,9 @@ MODULES = (
     "jobs/script_spec.py",
     "jobs/diagnosis.py",
     "agent/tool_limits.py",
+    "agent/conversation.py",
+    "agent/prompt_cache.py",
+    "agent/compaction.py",
 )
 MIN_SCORE_PERCENT = 80
 SURVIVED_EXIT_CODE = 0

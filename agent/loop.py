@@ -14,6 +14,7 @@ import logger
 import memory
 import personas
 import workflows
+from agent import compaction, conversation
 from agent import progress as prog
 from agent.approvals import call_signature
 from agent.executor import ExecResult, execute_round
@@ -33,6 +34,7 @@ from agent.gate import (
     needs_approval,
 )
 from agent.planner import PlanState
+from agent.prompt_cache import with_cache_breakpoint
 from agent.tool_limits import ToolLimit
 from agent.tool_limits import installed as installed_limits
 from hooks import HookContext
@@ -136,9 +138,14 @@ def run(
     cancel_event: threading.Event | None = None,
 ) -> str:
     hooks.fire("on_message_in", HookContext(request_id=request_id, chat_id=chat_id))
-    rotated = memory.check_session_boundary()
+    memory.check_session_boundary()
     session_id = memory.get_current_session_id()
-    messages = hist.load_or_restore(chat_id, session_id, rotated)
+    messages = conversation.compacted(
+        hist.load_or_restore(chat_id, session_id, False),
+        max_messages=config.MAX_HISTORY,
+        keep=config.MAX_HISTORY // 2,
+        summarize=compaction.summarize,
+    )
     hooks.fire("before_agent", HookContext(request_id=request_id, messages=messages))
     messages.append({"role": "user", "content": user_message})
     if _limit_for(chat_id) is None:
@@ -203,7 +210,7 @@ def _agent_rounds(turn: Turn, messages: list[Message], callbacks: Callbacks = NO
         if callbacks.cancel_event is not None and callbacks.cancel_event.is_set():
             raise _CancelledError
         response = state.client.chat(
-            messages=state.messages,
+            messages=with_cache_breakpoint(state.messages, model=config.LLM_MODEL),
             system=setup.system_prompt,
             tools=setup.tool_schemas,
             model=config.LLM_MODEL,
