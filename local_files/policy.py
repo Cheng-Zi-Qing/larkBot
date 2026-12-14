@@ -64,6 +64,12 @@ SECRET_NAME_PATTERNS = (
 )
 
 
+OWN_DATA_TOOLS = (
+    "这是 larkBot 自己的数据：任务配置用 list_jobs，"
+    "运行输出和诊断用 get_job_runs，脚本用 get_script"
+)
+
+
 def name_key(name: str) -> str:
     return unicodedata.normalize("NFKC", name).casefold()
 
@@ -80,6 +86,8 @@ class LocalAccess:
         )
         if not inside:
             return Err("local.outside_roots", f"{resolved} 不在允许读取的目录里")
+        if any(_is_under(resolved, private) for private in self.private_paths):
+            return Err("local.denied", f"{resolved} 可能有密钥或登录凭据，不能读；{OWN_DATA_TOOLS}")
         if self._is_private(resolved):
             return Err("local.denied", f"{resolved} 可能有密钥或登录凭据，不能读")
         return None
