@@ -29,11 +29,11 @@
 | `make lint` | ruff 和 import-linter 分层契约 |
 | `make lint-hints` | 函数语句数、参数总数提示，不让检查失败 |
 | `make typecheck` | 类型检查 |
-| `make test` | 测试和覆盖率 |
+| `make test` | 测试和覆盖率，`pytest-xdist` 按 CPU 核数并行（`-n auto`）；测试之间不能共享文件、端口或全局状态 |
 | `make check` | 格式、lint、类型、测试；Stop hook 跑这个 |
 | `make check-fast FILE=<path>` | 刚编辑的文件的格式、lint、类型；编辑后由 hook 调用 |
-| `make mutate` | 变异测试（`jobs/policy.py` `jobs/schedule.py` `jobs/spec.py` `jobs/service.py` `jobs/cards.py` `jobs/interactive_cards.py` `shared/confirmation.py`），每个模块分数低于 80% 就失败 |
-| `make verify` | CI 跑这个：`make check` 加 `make mutate` |
+| `make mutate` | 变异测试（模块列表见 `scripts/mutation_gate.py` 和 `[tool.mutmut]`），每个模块分数低于 80% 就失败 |
+| `make verify` | CI 跑这个：`make check` 加 `make mutate`。CI 只在 PR 上跑（macOS runner，测试依赖 zsh、launchd、ps，不能换 Linux）；同一个 PR 推新提交会取消还在跑的旧一轮；合并到 main 不再重跑，PR 合并前要和 main 同步 |
 | `make test-dry` / `make test-agent` / `make test-llm` | 手动冒烟脚本（`scripts/`），要真实的 `.env`，不进 CI |
 
 ## 架构
