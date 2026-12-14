@@ -58,7 +58,7 @@ typecheck:
 	$(UV) mypy .
 
 test:
-	$(UV) pytest --cov --cov-report=term-missing:skip-covered
+	$(UV) pytest -n auto --cov --cov-report=term-missing:skip-covered
 
 mutate:
 	rm -rf mutants
